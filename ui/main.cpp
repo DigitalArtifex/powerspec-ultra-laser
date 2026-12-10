@@ -1,3 +1,5 @@
+#include "preview.h"
+#include <QApplication>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -105,11 +107,13 @@ private:
 
 int main(int argc, char **argv)
 {
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
     app.setApplicationName("PowerSpec Laser");
     Machine machine;
+    qmlRegisterType<Preview>("PowerSpec", 1, 0, "ToolpathView");
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("machine", &machine);
+    engine.rootContext()->setContextProperty("initialFile", app.arguments().value(1));
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

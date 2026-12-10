@@ -1,0 +1,34 @@
+#include "toolpath.h"
+#include <QTemporaryFile>
+#include <cmath>
+
+static Toolpath parse(const QByteArray &text)
+{
+    QTemporaryFile file;
+    if (!file.open() || file.write(text) != text.size() || !file.flush())
+        qFatal("Failed to write temporary G-code");
+    return readProgram(file.fileName());
+}
+
+int main()
+{
+    const auto sample = parse("g21g90\nG0X30Y40\nM4S300\nG1X150F300\n"
+                              "G3X150Y100I0J30\nX30Y100I-60J0 (semicircle)\nM5\n");
+    if (!sample.error.isEmpty() || sample.moves != 4 || sample.powered.isEmpty()
+        || sample.bounds(false).top() != 40 || sample.bounds().top() != 0)
+        qFatal("Modal arcs or rapid bounds failed");
+    const auto inch = parse("G20G91\nG1 X1\nY.5 ; half inch\nG21 G90 G92 X0\nX2\nM30\nX400");
+    if (std::abs(inch.feed.currentPosition().x()-27.4) > 1e-6 ||
+        std::abs(inch.feed.currentPosition().y()-12.7) > 1e-6)
+        qFatal("Units, offsets or program end failed");
+    if (parse("G2 X10 R5").bounds().bottom() < 4.99 ||
+        parse("G3 X10 R5").bounds().top() > -4.99 ||
+        parse("G3 X10 R-10").bounds().height() < 18 ||
+        parse("G2 I5 J0").bounds().height() < 9.99)
+        qFatal("Arc direction, major arc or full circle failed");
+    for (auto input : {"G1X1\nG2X10R2", "G1X1\nG53 X2", "G1X1\nG1Xoops"}) {
+        auto rejected = parse(input);
+        if (!rejected.error.startsWith("Line 2") || rejected.moves)
+            qFatal("Partial or malformed program accepted");
+    }
+}

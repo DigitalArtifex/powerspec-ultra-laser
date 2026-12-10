@@ -124,3 +124,29 @@ move at the selected mm/min. The three speed presets apply to all axes.
 Home opens an axis selector. Choosing an axis or All sends the homing command
 immediately. Complete the v0.1 homing checks first. Reset sends a controller
 soft reset. Closing the app leaves the independent motion service running.
+
+## v0.4 G-code preview
+
+Run ./ui/install.sh from the project root to rebuild the Qt app. Select Preview
+and Import G-code, or launch with a local path such as powerspec-ui design.nc.
+Use Machine to return to the jog controls. Import works offline. The viewer
+never submits a job to the controller.
+
+The grid represents 200 × 148 mm at 10 mm intervals with a lower-left work
+origin. The starting position is assumed to be X0 Y0. Dashed lines are rapid
+travel, teal indicates feed moves and amber indicates feed with M3/M4 and
+positive S. These colors reflect programmed state only. Dimensions and Fit
+path use the non-rapid paths when present. The outside-bed message checks
+all XY paths, including travel, against this assumed work area.
+
+The viewer projects onto XY and supports G0/G1, G2/G3 with incremental I/J
+or signed R, G20/G21, G90/G91 and XY G92. G54 is assumed to have zero offset.
+Z movement is omitted. Unsupported commands can reject a file with a line
+number. Import limits are 32 MiB, 8192 bytes per line and 500000 XY moves.
+The preview is a visualization, not a controller validation pass.
+
+To run the parser regression checks:
+
+    cmake -S ui -B build/ui -DPOWERSPEC_TESTS=ON
+    cmake --build build/ui -j2
+    ctest --test-dir build/ui --output-on-failure

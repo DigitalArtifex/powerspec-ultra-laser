@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Window
+import PowerSpec 1.0
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
@@ -23,6 +24,7 @@ ApplicationWindow {
     readonly property var pos: dataNow.MPos || dataNow.WPos || []
     property real stepSize: 1
     property int speed: 60
+    property bool previewing: initialFile.length > 0
     property string fault: ""
 
     Connections {
@@ -49,6 +51,14 @@ ApplicationWindow {
                 font.pixelSize: compact ? 17 : 23
                 color: "white"
             }
+            PadButton {
+                Layout.preferredWidth: compact ? 82 : 118
+                Layout.maximumWidth: compact ? 82 : 118
+                Layout.maximumHeight: compact ? 32 : 40
+                text: previewing ? "Machine" : "Preview"
+                ink: mint
+                onClicked: previewing = !previewing
+            }
             Item { Layout.fillWidth: true }
             Caption { text: dataNow.feed === undefined ? "" : dataNow.feed + " mm/min" }
             Rectangle {
@@ -60,6 +70,56 @@ ApplicationWindow {
             Caption { text: mode; color: "white"; font.bold: true }
         }
         RowLayout {
+            visible: previewing
+            Layout.fillHeight: true
+            spacing: gap
+            ToolpathView {
+                id: pathView
+                Layout.fillHeight: true
+                Layout.fillWidth: true
+                Component.onCompleted: if (initialFile.length) openFile(initialFile)
+            }
+            ColumnLayout {
+                Layout.preferredWidth: compact ? 166 : 226
+                Layout.maximumWidth: compact ? 166 : 226
+                spacing: gap
+                PadButton {
+                    text: "Import G-code"
+                    enabled: !pathView.loading
+                    fill: mint
+                    ink: "#10242a"
+                    onClicked: pathView.choose()
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    text: pathView.name || "200 × 148 mm"
+                    color: "white"
+                    elide: Text.ElideMiddle
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    text: pathView.summary
+                    visible: !!text
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                }
+                RowLayout {
+                    Caption { text: "● Feed"; color: mint }
+                    Caption { text: "● Powered"; color: "#ffbe70" }
+                }
+                PadButton {
+                    text: pathView.travel ? "Hide travel" : "Show travel"
+                    onClicked: pathView.travel = !pathView.travel
+                }
+                PadButton {
+                    text: pathView.fitJob ? "Show bed" : "Fit path"
+                    onClicked: pathView.fitJob = !pathView.fitJob
+                }
+            }
+        }
+        RowLayout {
+            visible: !previewing
             spacing: gap
             Layout.fillHeight: true
             ColumnLayout {
@@ -127,6 +187,7 @@ ApplicationWindow {
             }
         }
         RowLayout {
+            visible: !previewing
             Layout.preferredHeight: compact ? 38 : 48
             Layout.fillWidth: true
             spacing: gap
@@ -174,7 +235,7 @@ ApplicationWindow {
                 color: "#ffc582"
                 elide: Text.ElideRight
             }
-            Caption { text: "v0.3" }
+            Caption { text: "v0.4" }
         }
     }
 
