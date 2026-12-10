@@ -99,3 +99,28 @@ Use a separate connection for realtime commands during homing.
 
 Run python3 controller/test_controller.py on Linux for a hardware-free serial
 and socket integration test. It uses temporary paths and pseudo-terminals.
+
+## v0.3 Qt machine controls
+
+Run these commands from the repository root in a graphical session on the Pi
+with the v0.2 service installed. The installer uses apt and CMake on Debian
+Bookworm or newer. Run as a regular user with sudo and dialout access.
+
+    ./ui/install.sh
+    powerspec-ui
+
+For a local build with dependencies installed:
+
+    cmake -S ui -B build/ui
+    cmake --build build/ui -j2
+    ./build/ui/powerspec-ui
+
+The app connects to /run/powerspec/control.sock on the same machine. Use a
+Qt-capable display at least 480 by 320 logical pixels. Direct rendering to
+the printer's original LCD requires a separate display bridge.
+
+Check the state and endstops before jogging. Each tap requests one relative
+move at the selected mm/min. The three speed presets apply to all axes.
+Home opens an axis selector. Choosing an axis or All sends the homing command
+immediately. Complete the v0.1 homing checks first. Reset sends a controller
+soft reset. Closing the app leaves the independent motion service running.

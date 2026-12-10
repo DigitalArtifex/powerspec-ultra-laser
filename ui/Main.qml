@@ -1,0 +1,209 @@
+import QtQuick
+import QtQuick.Window
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+ApplicationWindow {
+    id: root
+    visible: true
+    title: "PowerSpec Laser"
+    width: Math.min(860, Screen.width)
+    height: Math.min(520, Screen.height)
+    minimumWidth: 480
+    minimumHeight: 320
+    color: "#0e151f"
+    readonly property bool compact: width < 680 || height < 430
+    readonly property int gap: compact ? 5 : 10
+    readonly property color mint: "#65e1ca"
+    readonly property var dataNow: machine.status
+    readonly property bool online: !!dataNow.connected
+    readonly property string mode: online ? (dataNow.state || "Waiting") : "Offline"
+    readonly property bool free: online && !machine.busy && !dataNow.pending
+    readonly property bool canHome: free && (mode === "Idle" || mode === "Alarm")
+    readonly property var pos: dataNow.MPos || dataNow.WPos || []
+    property real stepSize: 1
+    property int speed: 60
+    property string fault: ""
+
+    Connections {
+        target: machine
+        function onMessage(text) { root.fault = text }
+    }
+    onCanHomeChanged: if (!canHome && homePopup.opened) homePopup.close()
+
+    component Caption: Text {
+        color: "#a6bad0"
+        font.pixelSize: compact ? 12 : 15
+        verticalAlignment: Text.AlignVCenter
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: compact ? 8 : 20
+        spacing: gap
+        RowLayout {
+            Layout.fillWidth: true
+            Caption {
+                text: "PowerSpec Laser"
+                font.bold: true
+                font.pixelSize: compact ? 17 : 23
+                color: "white"
+            }
+            Item { Layout.fillWidth: true }
+            Caption { text: dataNow.feed === undefined ? "" : dataNow.feed + " mm/min" }
+            Rectangle {
+                width: 9
+                height: 9
+                radius: 5
+                color: mode === "Idle" ? mint : online ? "#ffbe70" : "#ed8585"
+            }
+            Caption { text: mode; color: "white"; font.bold: true }
+        }
+        RowLayout {
+            spacing: gap
+            Layout.fillHeight: true
+            ColumnLayout {
+                spacing: gap
+                Layout.preferredWidth: root.width * 0.34
+                Layout.maximumWidth: root.width * 0.39
+                Layout.fillHeight: true
+                Caption { text: (dataNow.WPos && !dataNow.MPos ? "Work" : "Machine") + " · mm" }
+                Repeater {
+                    model: ["X", "Y", "Z"]
+                    Rectangle {
+                        required property int index
+                        required property string modelData
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        radius: 8
+                        color: "#182434"
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            Caption { text: modelData; color: mint; font.bold: true }
+                            Text {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignRight
+                                text: pos.length > index ? Number(pos[index]).toFixed(3) : "—"
+                                font.family: "monospace"
+                                font.pixelSize: compact ? 18 : 29
+                                fontSizeMode: Text.HorizontalFit
+                                color: "#f1f6fc"
+                            }
+                        }
+                    }
+                }
+                Caption {
+                    text: "Endstops   " + (online && dataNow.state ? (dataNow.pins || "—") : "…")
+                    color: dataNow.pins ? "#ffbe70" : "#a6bad0"
+                }
+            }
+            GridLayout {
+                columns: 4
+                columnSpacing: gap
+                rowSpacing: gap
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Repeater {
+                    model: ["", "Y+", "", "Z+", "X−", "Home", "X+", "", "", "Y−", "", "Z−"]
+                    PadButton {
+                        required property string modelData
+                        readonly property bool home: modelData === "Home"
+                        text: modelData
+                        opacity: !text ? 0 : enabled ? 1 : 0.48
+                        enabled: !!text && (home ? canHome : free && mode === "Idle")
+                        fill: home ? "#214a4d" : "#28394d"
+                        ink: home ? mint : "white"
+                        onClicked: {
+                            if (home) {
+                                homePopup.open()
+                                return
+                            }
+                            const amount = text.endsWith("+") ? stepSize : -stepSize
+                            machine.send(["jog", text[0], String(amount), String(speed)])
+                        }
+                    }
+                }
+            }
+        }
+        RowLayout {
+            Layout.preferredHeight: compact ? 38 : 48
+            Layout.fillWidth: true
+            spacing: gap
+            Caption { text: "mm" }
+            Repeater {
+                model: [0.1, 1, 5, 10]
+                PadButton {
+                    required property real modelData
+                    text: String(modelData)
+                    fill: stepSize === modelData ? mint : "#253345"
+                    ink: stepSize === modelData ? "#10242a" : "white"
+                    onClicked: stepSize = modelData
+                }
+            }
+            Caption { text: "mm/min" }
+            Repeater {
+                model: [30, 60, 120]
+                PadButton {
+                    required property int modelData
+                    text: String(modelData)
+                    fill: speed === modelData ? mint : "#253345"
+                    ink: speed === modelData ? "#10242a" : "white"
+                    onClicked: speed = modelData
+                }
+            }
+        }
+        RowLayout {
+            Layout.preferredHeight: compact ? 40 : 54
+            spacing: gap
+            PadButton { text: "Hold"; enabled: online; onClicked: machine.send(["hold"]) }
+            PadButton { text: "Resume"; enabled: mode === "Hold:0"; onClicked: machine.send(["resume"]) }
+            PadButton { text: "Cancel jog"; enabled: online; onClicked: machine.send(["cancel"]) }
+            PadButton {
+                text: "Reset"
+                enabled: online
+                fill: "#592934"
+                ink: "#ffb0b6"
+                onClicked: machine.send(["reset"])
+            }
+        }
+        RowLayout {
+            Caption {
+                Layout.fillWidth: true
+                text: dataNow.problem || fault || dataNow.event || ""
+                color: "#ffc582"
+                elide: Text.ElideRight
+            }
+            Caption { text: "v0.3" }
+        }
+    }
+
+    Popup {
+        id: homePopup
+        anchors.centerIn: parent
+        modal: true
+        width: 340
+        height: 166
+        padding: 16
+        background: Rectangle { color: "#182434"; radius: 12; border.color: "#466077" }
+        ColumnLayout {
+            anchors.fill: parent
+            Caption { text: "Home axis"; color: "white"; font.pixelSize: 18 }
+            RowLayout {
+                Repeater {
+                    model: ["X", "Y", "Z", "All"]
+                    PadButton {
+                        required property string modelData
+                        text: modelData
+                        enabled: canHome
+                        onClicked: {
+                            homePopup.close()
+                            machine.send(text === "All" ? ["home"] : ["home", text])
+                        }
+                    }
+                }
+            }
+            PadButton { text: "Cancel"; onClicked: homePopup.close() }
+        }
+    }
+}
