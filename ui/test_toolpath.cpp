@@ -12,6 +12,12 @@ static Toolpath parse(const QByteArray &text)
 
 int main()
 {
+    const auto live = parse("M4 S420\nG1 X2 S750\nS100");
+    if (live.peakS != 750 || !live.dynamicMode || live.constantMode || !live.endsEnabled)
+        qFatal("Missed dynamic command or missing stop");
+    const auto stopped = parse("M3 S25\nG1 X2\nM5");
+    if (stopped.endsEnabled || !stopped.constantMode || parse("G1X2S-1").error.isEmpty())
+        qFatal("Power audit failed");
     const auto sample = parse("g21g90\nG0X30Y40\nM4S300\nG1X150F300\n"
                               "G3X150Y100I0J30\nX30Y100I-60J0 (semicircle)\nM5\n");
     if (!sample.error.isEmpty() || sample.moves != 4 || sample.powered.isEmpty()

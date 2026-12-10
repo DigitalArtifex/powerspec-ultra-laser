@@ -1,3 +1,5 @@
+#include "heads.h"
+#include <QStandardPaths>
 #include "preview.h"
 #include <QApplication>
 #include <QGuiApplication>
@@ -99,7 +101,7 @@ private:
         connect(socket, &QLocalSocket::errorOccurred, socket, [socket, finish](QLocalSocket::LocalSocketError) {
             finish({{"error", socket->errorString()}});
         });
-        QTimer::singleShot(action == "home" ? 605000 : motion ? 5500 : 1200,
+        QTimer::singleShot(action == "home" ? 605000 : (motion || action == "settings") ? 5500 : 1200,
                            socket, [finish] { finish({{"error", "Service timed out"}}); });
         socket->connectToServer("/run/powerspec/control.sock");
     }
@@ -111,7 +113,9 @@ int main(int argc, char **argv)
     app.setApplicationName("PowerSpec Laser");
     Machine machine;
     qmlRegisterType<Preview>("PowerSpec", 1, 0, "ToolpathView");
+    Heads heads(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/heads.sqlite");
     QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty("heads", &heads);
     engine.rootContext()->setContextProperty("machine", &machine);
     engine.rootContext()->setContextProperty("initialFile", app.arguments().value(1));
     engine.load(QUrl("qrc:/Main.qml"));

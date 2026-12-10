@@ -6,6 +6,7 @@ import contextlib
 import fcntl
 import json
 import logging
+import math
 import os
 import sys
 import termios
@@ -17,6 +18,28 @@ BOARD = "[BOARD:PowerSpec Ultra v0.1]"
 REALTIME = {"hold": b"\x82", "resume": b"\x81", "cancel": b"\x85", "reset": b"\x18"}
 
 
+def capabilities(lines):
+    fields = {}
+    for line in lines:
+        key, _, value = line[1:-1].partition(":")
+        if line.startswith("[") and line.endswith("]"):
+            fields[key] = value.split(",")[0]
+    return {"signals": fields.get("SIGNALS", ""),
+            "variable": "V" in fields.get("OPT", "")}
+
+
+def laser_settings(lines):
+    values = {}
+    for line in lines:
+        key, _, value = line.partition("=")
+        if key in ("$30", "$31", "$32"):
+            number = float(value)
+            if not math.isfinite(number):
+                raise ValueError("invalid controller power settings")
+            values[key] = number
+    return values
+
+
 def parse_status(line):
     state, *fields = line[1:-1].split("|")
     report = {"state": state, "pins": ""}
@@ -26,6 +49,8 @@ def parse_status(line):
             report[name] = [float(n) for n in value.split(",")]
         elif name == "Pn":
             report["pins"] = value
+        elif name == "A":
+            report["accessories"] = value
         elif name in ("F", "FS"):
             report["feed"] = float(value.split(",")[0])
     return report
@@ -49,6 +74,9 @@ class Controller:
         self.report = {}
         self.verified = False
         self.updated = 0
+        self.hardware = {}
+        self.settings = {}
+        self.accessories = None
 
     def disconnect(self, reason):
         if self.fd is not None:
@@ -60,6 +88,9 @@ class Controller:
         self.verified = False
         self.report = {}
         self.updated = 0
+        self.hardware = {}
+        self.settings = {}
+        self.accessories = None
         if self.problem != reason:
             logging.warning("%s", reason)
         self.problem = reason
@@ -85,6 +116,8 @@ class Controller:
                 line = raw.strip().decode("ascii", "replace")
                 if line.startswith("<") and line.endswith(">"):
                     self.report = parse_status(line)
+                    if "accessories" in self.report:
+                        self.accessories = self.report["accessories"]
                     self.updated = time.monotonic()
                 elif line.startswith(("Grbl ", "GrblHAL ")):
                     if self.verified:
@@ -137,6 +170,7 @@ class Controller:
                     raise ConnectionError(self.problem)
                 if BOARD not in identity:
                     raise ValueError("unexpected board identity")
+                self.hardware = capabilities(identity)
                 self.verified = True
                 self.problem = None
                 self.last_event = None
@@ -151,15 +185,34 @@ class Controller:
                 self.disconnect(str(exc))
             await asyncio.sleep(1)
 
+    def motion_fault(self):
+        if not self.verified or time.monotonic() - self.updated > 1:
+            return "No fresh controller report"
+        pins = self.report.get("pins", "")
+        state = self.report.get("state", "")
+        if "E" in pins or state.startswith("EStop"):
+            return "Emergency stop reported"
+        if "D" in pins or state.startswith("Door"):
+            return "Door open"
+        if self.accessories and set(self.accessories).intersection("SC"):
+            return "Unexpected spindle state"
+        return None
+
     async def request(self, args):
         if not isinstance(args, list) or not args or not all(isinstance(a, str) for a in args):
             raise ValueError("expected an array of command strings")
         action, *params = args
         if action == "status" and not params:
             return dict(self.report, connected=self.verified, problem=self.problem,
-                        event=self.last_event, pending=self.pending is not None)
+                        event=self.last_event, pending=self.pending is not None,
+                        hardware=self.hardware, settings=self.settings,
+                        accessories=self.accessories, motionFault=self.motion_fault())
         if not self.verified:
             raise ValueError(self.problem or "waiting for board identity")
+        if action in ("jog", "home", "resume"):
+            fault = self.motion_fault()
+            if fault:
+                raise ValueError(fault)
         if action in REALTIME and not params:
             if action == "resume" and (self.report.get("state") != "Hold:0" or
                                        time.monotonic() - self.updated > 1):
@@ -169,7 +222,13 @@ class Controller:
                 self.disconnect("reset requested")
             return {"sent": action}
         if action == "settings" and not params:
-            return {"settings": await self.command("$$")}
+            if self.pending:
+                raise ValueError("another command is pending")
+            self.settings = {}
+            lines = await self.command("$$")
+            if self.verified:
+                self.settings = laser_settings(lines)
+            return {"settings": lines}
         if time.monotonic() - self.updated > 1:
             raise ValueError("waiting for fresh status")
         state = self.report.get("state")

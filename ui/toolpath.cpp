@@ -105,6 +105,8 @@ Toolpath readProgram(const QString &fileName)
                 else if (v != 17 && v != 94 && v != 91.1 && v != 54 && v != 40 && v != 49)
                     return fail("Unsupported " + match.captured());
             } else if (key == 'M') {
+                result.constantMode |= v == 3;
+                result.dynamicMode |= v == 4;
                 if (v == 3 || v == 4 || v == 5)
                     spindle = v != 5;
                 else if (v == 2 || v == 30)
@@ -118,6 +120,10 @@ Toolpath readProgram(const QString &fileName)
             }
         }
         power = values.value('S', power);
+        if (power < 0)
+            return fail("Negative S command");
+        result.peakS = std::max(result.peakS, power);
+        result.endsEnabled = spindle && !stop;
         if (values.contains('P') && !dwell)
             return fail("Unsupported P word");
         const bool arcWords = values.contains('I') || values.contains('J') || values.contains('R');

@@ -150,3 +150,70 @@ To run the parser regression checks:
     cmake -S ui -B build/ui -DPOWERSPEC_TESTS=ON
     cmake --build build/ui -j2
     ctest --test-dir build/ui --output-on-failure
+
+## v0.5 Head profiles and focus
+
+Run ./ui/install.sh to install the Qt SQLite driver and rebuild the app.
+Open Focus → Edit for the default 7 W blue diode. Enter the head type, rated
+optical power and available measurements. New starts blank. Copy duplicates
+the current measurements for editing. Saving or importing selects the profile.
+Give each head a unique name. Export writes the active profile as JSON.
+Profiles and the active selection live in heads.sqlite under the Qt application
+data directory for the current user. Mounted-head confirmation is a session
+reminder cleared on profile changes and restart.
+
+### Coordinate convention
+
+Use millimeters and the same physical reference point on the head for both
+measurements. Working distance is the measured gap from that point to a focused
+surface. Focal length is a separate optical specification. With an empty bed,
+record the gap and the corresponding machine Z at the same position. This
+calculation assumes positive Z increases the gap by one millimeter per mm.
+
+    desired gap = working distance + focus offset
+    target Z = reference Z + object height + desired gap - empty bed gap + Z correction
+    delta Z = target Z - current machine Z
+
+A positive focus offset increases the requested gap. The signed Z correction
+belongs to the individual head. Leave it at zero if the measured reference
+already accounts for mounting geometry. X and Y offsets are stored for later
+alignment. Object height and focus offset are temporary job inputs. Delta Z
+appears only with a live machine position. Check travel and clearance before
+manual adjustment. The calculation sends no movements or endstop changes.
+
+Run the v0.4 test commands to check both profile storage and toolpath parsing.
+
+## v0.6 NEJE integration checks
+
+Update the v0.2 service while the machine is idle, keeping the existing serial
+device selection, then rebuild the v0.5 interface on the Pi.
+
+    sudo install -m 755 controller/powerspec.py /usr/local/bin/powerspec
+    sudo systemctl restart powerspec.service
+    ./ui/install.sh
+    powerspec-ui
+
+The NEJE adapter diagram specifies 12 V and a TTL/PWM input. The example PB3
+assignment conflicts with PowerSpec X direction. The adapter has a local
+full-power test button. Keep the head disconnected for these software checks.
+The v0.1 firmware is motion only. Electrical thresholds, an accessible
+modulation output, independent hardware cutoff, enclosure interlocks and
+feedback still require hardware validation.
+
+Open Preview, import a file, then open Checks. Scroll for the complete list.
+Read controller settings while idle to query $$ without changing settings.
+The values are a snapshot cleared on disconnect. The app compares the peak S
+word with $30 only for a zero-based range. This percentage describes a command,
+not measured power. File checks use the preview parser and assume M5 initially.
+They report M3/M4 usage, final commanded state and assumed XY bed bounds.
+No job is streamed. The adapter label describes the supplied diagram.
+
+The service reads OPT and SIGNALS from $I+ and retains the latest A field
+because grblHAL can omit unchanged accessories. Reports older than one second,
+door or E-stop indications and unexpected active spindle reports block new
+home, resume and jog requests. This does not stop motion already in progress.
+Missing inputs remain unavailable. Software reports cannot confirm beam state.
+Existing motion commissioning remains available on the original board.
+
+Run python3 controller/test_checks.py for pseudo-terminal checks and the v0.4
+CTest commands for file and head regression tests.

@@ -77,3 +77,13 @@ void Preview::paint(QPainter *p)
     p->strokePath(job.feed, QPen(QColor("#65e1ca"), 1.6/scale));
     p->strokePath(job.powered, QPen(QColor("#ffbe70"), 1.8/scale));
 }
+
+QVariantMap Preview::audit() const
+{
+    if (loading || !job.moves || !job.error.isEmpty())
+        return {};
+    return {{"peak", job.peakS}, {"constant", job.constantMode},
+            {"dynamic", job.dynamicMode}, {"enabled", job.endsEnabled},
+            {"outside", !bed.contains(totalExtent.topLeft()) ||
+                        !bed.contains(totalExtent.bottomRight())}};
+}

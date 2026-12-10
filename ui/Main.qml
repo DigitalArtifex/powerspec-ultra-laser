@@ -19,7 +19,7 @@ ApplicationWindow {
     readonly property var dataNow: machine.status
     readonly property bool online: !!dataNow.connected
     readonly property string mode: online ? (dataNow.state || "Waiting") : "Offline"
-    readonly property bool free: online && !machine.busy && !dataNow.pending
+    readonly property bool free: online && !dataNow.motionFault && !machine.busy && !dataNow.pending
     readonly property bool canHome: free && (mode === "Idle" || mode === "Alarm")
     readonly property var pos: dataNow.MPos || dataNow.WPos || []
     property real stepSize: 1
@@ -46,7 +46,7 @@ ApplicationWindow {
         RowLayout {
             Layout.fillWidth: true
             Caption {
-                text: "PowerSpec Laser"
+                text: compact ? "PowerSpec" : "PowerSpec Laser"
                 font.bold: true
                 font.pixelSize: compact ? 17 : 23
                 color: "white"
@@ -55,12 +55,26 @@ ApplicationWindow {
                 Layout.preferredWidth: compact ? 82 : 118
                 Layout.maximumWidth: compact ? 82 : 118
                 Layout.maximumHeight: compact ? 32 : 40
-                text: previewing ? "Machine" : "Preview"
+                text: checks.visible || focusPage.visible ? "Preview" : previewing ? "Machine" : "Preview"
                 ink: mint
-                onClicked: previewing = !previewing
+                onClicked: { previewing = checks.visible || focusPage.visible || !previewing; checks.visible = false; focusPage.visible = false }
+            }
+            PadButton {
+                Layout.maximumWidth: compact ? 80 : 110
+                Layout.maximumHeight: compact ? 32 : 40
+                text: focusPage.visible ? "Machine" : "Focus"
+                ink: mint
+                onClicked: { checks.visible = false; previewing = false; focusPage.visible = !focusPage.visible }
+            }
+            PadButton {
+                Layout.maximumWidth: compact ? 70 : 110
+                Layout.maximumHeight: compact ? 32 : 40
+                text: checks.visible ? "Back" : "Checks"
+                ink: "#ffc582"
+                onClicked: { focusPage.visible = false; checks.visible = !checks.visible }
             }
             Item { Layout.fillWidth: true }
-            Caption { text: dataNow.feed === undefined ? "" : dataNow.feed + " mm/min" }
+            Caption { visible: !compact; text: dataNow.feed === undefined ? "" : dataNow.feed + " mm/min" }
             Rectangle {
                 width: 9
                 height: 9
@@ -69,8 +83,25 @@ ApplicationWindow {
             }
             Caption { text: mode; color: "white"; font.bold: true }
         }
+        Checks {
+            id: checks
+            visible: false
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: 300
+            status: dataNow
+            job: pathView.audit
+            confirmed: focusPage.verified
+        }
+        Focus {
+            id: focusPage
+            visible: false
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            machineZ: online && dataNow.MPos ? dataNow.MPos[2] : NaN
+        }
         RowLayout {
-            visible: previewing
+            visible: !checks.visible && !focusPage.visible && previewing
             Layout.fillHeight: true
             spacing: gap
             ToolpathView {
@@ -119,7 +150,7 @@ ApplicationWindow {
             }
         }
         RowLayout {
-            visible: !previewing
+            visible: !checks.visible && !focusPage.visible && !previewing
             spacing: gap
             Layout.fillHeight: true
             ColumnLayout {
@@ -187,7 +218,7 @@ ApplicationWindow {
             }
         }
         RowLayout {
-            visible: !previewing
+            visible: !checks.visible && !focusPage.visible && !previewing
             Layout.preferredHeight: compact ? 38 : 48
             Layout.fillWidth: true
             spacing: gap
@@ -216,9 +247,10 @@ ApplicationWindow {
         }
         RowLayout {
             Layout.preferredHeight: compact ? 40 : 54
+            Layout.maximumHeight: (checks.visible || focusPage.visible) ? (compact ? 40 : 54) : (compact ? 60 : 94)
             spacing: gap
             PadButton { text: "Hold"; enabled: online; onClicked: machine.send(["hold"]) }
-            PadButton { text: "Resume"; enabled: mode === "Hold:0"; onClicked: machine.send(["resume"]) }
+            PadButton { text: "Resume"; enabled: !dataNow.motionFault && mode === "Hold:0"; onClicked: machine.send(["resume"]) }
             PadButton { text: "Cancel jog"; enabled: online; onClicked: machine.send(["cancel"]) }
             PadButton {
                 text: "Reset"
@@ -231,11 +263,11 @@ ApplicationWindow {
         RowLayout {
             Caption {
                 Layout.fillWidth: true
-                text: dataNow.problem || fault || dataNow.event || ""
+                text: dataNow.problem || dataNow.motionFault || fault || dataNow.event || ""
                 color: "#ffc582"
                 elide: Text.ElideRight
             }
-            Caption { text: "v0.4" }
+            Caption { text: "v0.6" }
         }
     }
 
