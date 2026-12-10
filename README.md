@@ -45,3 +45,57 @@ Output is build/powerspec-v0.1.bin. The linker reserves flash sector 1 for grblH
 Derived from the December 9 running configuration with 200 full steps per turn and 16 microsteps. PF12 is the shared clock. grblHAL sets the direction bit on negative moves, matching the inverted Klipper direction pins. Initial rates are limited to 600/600/120 mm per minute. Board assignments live in boards/my_machine_map.h, startup in Src/powerspec.c and defaults in powerspec.h.
 
 Based on grblHAL/STM32F4xx 4a34edc6f0f370c4986163276cd6ac52bb892c1c and grblHAL/core ed377feb8f359de214d093a75f0f84a84b86cc8e. See COPYING and bundled component licenses. Hardware acceptance is pending.
+
+## v0.2 Raspberry Pi motion service
+
+The Pi runs a local Python 3.10+ service over USB CDC with a command-line client.
+Use the v0.1 motion firmware. Keep laser power disconnected during commissioning.
+Stop other serial senders before starting the service. The service sends an
+identity query on connection and only accepts motion for the v0.1 PowerSpec board.
+
+From the project root on Raspberry Pi OS, with one serial device under /dev/serial/by-id:
+
+    sudo ./controller/install.sh
+    powerspec status
+    powerspec settings
+
+With multiple devices, pass the specific /dev/serial/by-id/... path or /dev/ttyACM0
+to the installer. A stable by-id path is preferable across reconnects. The selection
+is stored in /etc/default/powerspec. The client requires dialout membership or sudo.
+Use journalctl -u powerspec -f for connection diagnostics. Stop the service with
+sudo systemctl stop powerspec before using another serial terminal.
+
+### Motion checks
+
+Follow the v0.1 bench checks above. The status command reports pins such as X,
+Y or Z for the pressed switches. Wait for Idle and verify clearance before each jog.
+
+    powerspec jog X 1 60
+    powerspec jog X -1 60
+
+Jogs are relative, single-axis, in mm and mm/min. The accepted response means the
+firmware acknowledged the command. Check status for completion. Use powerspec
+cancel for a jog, hold for feed hold, resume after Hold:0, or reset for a controller
+soft reset. Realtime responses confirm transmission only. A software command
+cannot replace a physical power cutoff.
+
+Homing requires commissioning and enabling homing as described above.
+Use powerspec home X for one axis or powerspec home for all. The service leaves
+firmware settings under operator control. A failed connection can leave the
+machine moving. Check the machine before retrying a lost command. The service
+reconnects and checks identity again without replaying commands.
+
+### Qt client protocol
+
+Connect QLocalSocket to /run/powerspec/control.sock. Send one UTF-8 JSON array
+of strings followed by LF per connection. Read one JSON object ending in LF,
+then close. Examples include ["status"], ["settings"], ["jog","X","1","60"],
+["home","Z"], ["cancel"], ["hold"], ["resume"] and ["reset"].
+Status is cached at 4 Hz. Check connected and state before using coordinates.
+MPos and WPos are separate fields, present according to the firmware report.
+The last alarm or message is retained as event. Command failures return
+{"ok":false,"error":"..."}. One acknowledged command can be pending at a time.
+Use a separate connection for realtime commands during homing.
+
+Run python3 controller/test_controller.py on Linux for a hardware-free serial
+and socket integration test. It uses temporary paths and pseudo-terminals.

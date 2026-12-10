@@ -1,0 +1,238 @@
+#!/usr/bin/python3
+"""Local PowerSpec motion service and command-line client."""
+import argparse
+import asyncio
+import contextlib
+import fcntl
+import json
+import logging
+import os
+import sys
+import termios
+import time
+import tty
+
+SOCKET = "/run/powerspec/control.sock"
+BOARD = "[BOARD:PowerSpec Ultra v0.1]"
+REALTIME = {"hold": b"\x82", "resume": b"\x81", "cancel": b"\x85", "reset": b"\x18"}
+
+
+def parse_status(line):
+    state, *fields = line[1:-1].split("|")
+    report = {"state": state, "pins": ""}
+    for field in fields:
+        name, _, value = field.partition(":")
+        if name in ("MPos", "WPos", "WCO"):
+            report[name] = [float(n) for n in value.split(",")]
+        elif name == "Pn":
+            report["pins"] = value
+        elif name in ("F", "FS"):
+            report["feed"] = float(value.split(",")[0])
+    return report
+
+
+def jog(axis, distance, feed):
+    if axis not in ("X", "Y", "Z"):
+        raise ValueError("select X, Y or Z")
+    distance, feed = float(distance), float(feed)
+    if not 0.001 <= abs(distance) <= 10 or not 1 <= feed <= (120 if axis == "Z" else 600):
+        raise ValueError("jog 0.001–10 mm at 1–600 mm/min (Z maximum 120)")
+    return f"$J=G91 G21 {axis}{distance:.3f} F{feed:.3f}"
+
+
+class Controller:
+    def __init__(self):
+        self.fd = None
+        self.pending = None
+        self.problem = "waiting for USB"
+        self.last_event = None
+        self.report = {}
+        self.verified = False
+        self.updated = 0
+
+    def disconnect(self, reason):
+        if self.fd is not None:
+            asyncio.get_running_loop().remove_reader(self.fd)
+            os.close(self.fd)
+            self.fd = None
+        if self.pending and not self.pending.done():
+            self.pending.set_exception(ConnectionError(reason))
+        self.verified = False
+        self.report = {}
+        self.updated = 0
+        if self.problem != reason:
+            logging.warning("%s", reason)
+        self.problem = reason
+
+    def send(self, data):
+        try:
+            if os.write(self.fd, data) != len(data):
+                raise ConnectionError("short USB write")
+        except OSError as exc:
+            self.disconnect(str(exc))
+            raise
+
+    def receive(self):
+        try:
+            chunk = os.read(self.fd, 4096)
+            if not chunk:
+                raise ConnectionError("USB disconnected")
+            self.buffer += chunk
+            if len(self.buffer) > 8192:
+                raise ValueError("oversized serial response")
+            while b"\n" in self.buffer:
+                raw, self.buffer = self.buffer.split(b"\n", 1)
+                line = raw.strip().decode("ascii", "replace")
+                if line.startswith("<") and line.endswith(">"):
+                    self.report = parse_status(line)
+                    self.updated = time.monotonic()
+                elif line.startswith(("Grbl ", "GrblHAL ")):
+                    if self.verified:
+                        raise ConnectionError("controller restarted")
+                elif line.startswith("ALARM:"):
+                    self.last_event = line
+                    self.report = {"state": "Alarm"}
+                    if self.pending and not self.pending.done():
+                        self.pending.set_exception(ValueError(line))
+                elif line.startswith("[MSG:"):
+                    self.last_event = line
+                elif self.pending and not self.pending.done():
+                    if line == "ok":
+                        self.pending.set_result(self.lines)
+                    elif line.startswith("error:"):
+                        self.pending.set_exception(ValueError(line))
+                    elif line:
+                        self.lines.append(line)
+        except (OSError, ValueError, termios.error) as exc:
+            self.disconnect(str(exc))
+
+    async def command(self, line, timeout=4):
+        if self.pending:
+            raise ValueError("another command is pending")
+        self.lines = []
+        self.send((line + "\n").encode("ascii"))
+        self.pending = asyncio.get_running_loop().create_future()
+        try:
+            return await asyncio.wait_for(self.pending, timeout)
+        except asyncio.TimeoutError:
+            self.disconnect("command timed out, outcome unknown")
+            raise ConnectionError(self.problem) from None
+        finally:
+            self.pending = None
+
+    async def monitor(self, device):
+        while True:
+            try:
+                self.fd = os.open(device, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                tty.setraw(self.fd)
+                attrs = termios.tcgetattr(self.fd)
+                attrs[4] = attrs[5] = termios.B115200
+                termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
+                termios.tcflush(self.fd, termios.TCIFLUSH)
+                self.buffer = b""
+                asyncio.get_running_loop().add_reader(self.fd, self.receive)
+                identity = await self.command("$I+")
+                if self.fd is None:
+                    raise ConnectionError(self.problem)
+                if BOARD not in identity:
+                    raise ValueError("unexpected board identity")
+                self.verified = True
+                self.problem = None
+                self.last_event = None
+                logging.info("PowerSpec Ultra connected on %s", device)
+                started = time.monotonic()
+                while self.fd is not None:
+                    if time.monotonic() - max(started, self.updated) > 2:
+                        raise ConnectionError("status timeout")
+                    self.send(b"\x87" if not self.report else b"\x80")
+                    await asyncio.sleep(0.25)
+            except (OSError, ValueError, termios.error) as exc:
+                self.disconnect(str(exc))
+            await asyncio.sleep(1)
+
+    async def request(self, args):
+        if not isinstance(args, list) or not args or not all(isinstance(a, str) for a in args):
+            raise ValueError("expected an array of command strings")
+        action, *params = args
+        if action == "status" and not params:
+            return dict(self.report, connected=self.verified, problem=self.problem,
+                        event=self.last_event, pending=self.pending is not None)
+        if not self.verified:
+            raise ValueError(self.problem or "waiting for board identity")
+        if action in REALTIME and not params:
+            if action == "resume" and (self.report.get("state") != "Hold:0" or
+                                       time.monotonic() - self.updated > 1):
+                raise ValueError("resume requires completed hold")
+            self.send(REALTIME[action])
+            if action == "reset":
+                self.disconnect("reset requested")
+            return {"sent": action}
+        if action == "settings" and not params:
+            return {"settings": await self.command("$$")}
+        if time.monotonic() - self.updated > 1:
+            raise ValueError("waiting for fresh status")
+        state = self.report.get("state")
+        if action == "home" and params in ([], ["X"], ["Y"], ["Z"]):
+            if state not in ("Idle", "Alarm"):
+                raise ValueError("home requires Idle or Alarm")
+            reply = await self.command("$H" + "".join(params), 600)
+            self.report = {}
+            return {"reply": reply}
+        if action == "jog" and len(params) == 3:
+            if state != "Idle":
+                raise ValueError("jog requires Idle")
+            await self.command(jog(*params))
+            self.report = {}
+            return {"accepted": True}
+        raise ValueError("invalid command or arguments")
+
+
+async def serve(device, path):
+    controller = Controller()
+
+    async def handle(reader, writer):
+        try:
+            try:
+                data = await asyncio.wait_for(reader.readline(), 3)
+                result = await controller.request(json.loads(data))
+                response = {"ok": True, **result}
+            except (ValueError, OSError, asyncio.TimeoutError, RecursionError) as exc:
+                response = {"ok": False, "error": str(exc) or "request timeout"}
+            writer.write(json.dumps(response).encode() + b"\n")
+            with contextlib.suppress(OSError):
+                await writer.drain()
+        finally:
+            writer.close()
+
+    lock = os.open(path + ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    server = await asyncio.start_unix_server(handle, path, limit=1024)
+    os.chmod(path, 0o660)
+    async with server:
+        await controller.monitor(device)
+
+
+async def client(path, args):
+    reader, writer = await asyncio.open_unix_connection(path)
+    writer.write(json.dumps(args).encode() + b"\n")
+    await writer.drain()
+    response = json.loads(await reader.readline())
+    writer.close()
+    print(json.dumps(response, indent=2))
+    return 0 if response["ok"] else 1
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    parser = argparse.ArgumentParser(usage="%(prog)s [--socket PATH] status|settings|jog AXIS MM FEED|home [AXIS]|hold|resume|cancel|reset|serve DEVICE")
+    parser.add_argument("--socket", default=SOCKET)
+    parser.add_argument("args", nargs="+")
+    options = parser.parse_args()
+    try:
+        if options.args[0] == "serve" and len(options.args) == 2:
+            asyncio.run(serve(options.args[1], options.socket))
+        else:
+            sys.exit(asyncio.run(client(options.socket, options.args)))
+    except OSError as error:
+        sys.exit(str(error))

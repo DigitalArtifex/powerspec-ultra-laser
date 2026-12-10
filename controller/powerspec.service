@@ -1,0 +1,22 @@
+[Unit]
+Description=PowerSpec Laser motion controller
+After=local-fs.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+Group=dialout
+RuntimeDirectory=powerspec
+RuntimeDirectoryMode=0750
+EnvironmentFile=/etc/default/powerspec
+ExecStart=/usr/bin/python3 /usr/local/bin/powerspec serve ${DEVICE}
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
