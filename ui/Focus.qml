@@ -5,6 +5,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: panel
     property real machineZ
+    readonly property real objectHeight: heightField.acceptableInput ? Number(heightField.text) : -1
     property bool editing: false
     property int editIndex: -1
     property var draft: ({})

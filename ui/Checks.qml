@@ -29,7 +29,8 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: 6
         Text {
-            text: "App output disabled  ·  Beam state unknown"
+            text: panel.hw.fanBench ? "FAN2 bench · PF6 PWM · Beam state unknown"
+                                    : "App output disabled  ·  Beam state unknown"
             color: panel.warn
             font.bold: true
         }

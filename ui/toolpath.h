@@ -4,6 +4,11 @@
 struct Toolpath {
     QPainterPath travel, feed, powered;
     QString error;
+    QByteArray source;
+    QString exportCopy(const QString &path, QPointF shift) const;
+    bool initialRapid = false;
+    bool originRapid = false;
+    QPainterPath placedTravel(QPointF shift) const;
     int moves = 0;
     double peakS = 0;
     bool constantMode = false;

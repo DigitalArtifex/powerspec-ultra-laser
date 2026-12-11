@@ -24,6 +24,7 @@ ApplicationWindow {
     readonly property var pos: dataNow.MPos || dataNow.WPos || []
     property real stepSize: 1
     property int speed: 60
+    property bool cameraPanel: false
     property bool previewing: initialFile.length > 0
     property string fault: ""
 
@@ -108,9 +109,37 @@ ApplicationWindow {
                 id: pathView
                 Layout.fillHeight: true
                 Layout.fillWidth: true
+                camera.plane: focusPage.objectHeight
+                overlay: cameraPanel || camera.calibrated && !fitJob
                 Component.onCompleted: if (initialFile.length) openFile(initialFile)
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: root.cameraPanel && pathView.camera.available && !pathView.camera.busy
+                    property point previous
+                    property bool moving
+                    onPressed: mouse => {
+                        moving = pathView.camera.calibrated
+                        previous = Qt.point(mouse.x, mouse.y)
+                    }
+                    onPositionChanged: mouse => {
+                        if (!pressed || !moving) return
+                        pathView.moveBy(mouse.x - previous.x, mouse.y - previous.y)
+                        previous = Qt.point(mouse.x, mouse.y)
+                    }
+                    onClicked: mouse => {
+                        if (!moving) pathView.tap(Qt.point(mouse.x, mouse.y))
+                    }
+                }
+            }
+            CameraPanel {
+                Layout.preferredWidth: compact ? 170 : 240
+                Layout.maximumWidth: compact ? 170 : 240
+                visible: root.cameraPanel
+                view: pathView
+                onDone: root.cameraPanel = false
             }
             ColumnLayout {
+                visible: !root.cameraPanel
                 Layout.preferredWidth: compact ? 166 : 226
                 Layout.maximumWidth: compact ? 166 : 226
                 spacing: gap
@@ -138,6 +167,20 @@ ApplicationWindow {
                 RowLayout {
                     Caption { text: "● Feed"; color: mint }
                     Caption { text: "● Powered"; color: "#ffbe70" }
+                }
+                RowLayout {
+                    PadButton {
+                        text: "Place"
+                        enabled: pathView.audit.peak !== undefined
+                        onClicked: placement.open()
+                    }
+                    PadButton {
+                    text: "Camera"
+                    onClicked: {
+                        pathView.fitJob = false
+                        root.cameraPanel = true
+                    }
+                }
                 }
                 PadButton {
                     text: pathView.travel ? "Hide travel" : "Show travel"
@@ -247,7 +290,7 @@ ApplicationWindow {
         }
         RowLayout {
             Layout.preferredHeight: compact ? 40 : 54
-            Layout.maximumHeight: (checks.visible || focusPage.visible) ? (compact ? 40 : 54) : (compact ? 60 : 94)
+            Layout.maximumHeight: (previewing || checks.visible || focusPage.visible) ? (compact ? 40 : 54) : (compact ? 60 : 94)
             spacing: gap
             PadButton { text: "Hold"; enabled: online; onClicked: machine.send(["hold"]) }
             PadButton { text: "Resume"; enabled: !dataNow.motionFault && mode === "Hold:0"; onClicked: machine.send(["resume"]) }
@@ -267,7 +310,7 @@ ApplicationWindow {
                 color: "#ffc582"
                 elide: Text.ElideRight
             }
-            Caption { text: "v0.6" }
+            Caption { text: "v1.0" }
         }
     }
 
@@ -297,6 +340,54 @@ ApplicationWindow {
                 }
             }
             PadButton { text: "Cancel"; onClicked: homePopup.close() }
+        }
+    }
+
+    Popup {
+        id: placement
+        anchors.centerIn: parent
+        modal: true
+        width: 320
+        height: 260
+        background: Rectangle { color: "#182434"; radius: 10 }
+        onOpened: sync()
+        function sync() {
+            dx.text = pathView.offset.x.toFixed(3)
+            dy.text = pathView.offset.y.toFixed(3)
+        }
+        component Distance: TextField {
+            Layout.fillWidth: true
+            validator: DoubleValidator { bottom: -10000; top: 10000; decimals: 3; locale: "C"; notation: DoubleValidator.StandardNotation }
+            selectByMouse: true
+            inputMethodHints: Qt.ImhFormattedNumbersOnly
+        }
+        ColumnLayout {
+            anchors.fill: parent
+            PadButton {
+                text: "Export placed copy"
+                enabled: dx.text === pathView.offset.x.toFixed(3) && dy.text === pathView.offset.y.toFixed(3)
+                onClicked: { placement.close(); root.fault = pathView.exportCopy() }
+            }
+            Caption { text: "Design offset · mm" }
+            RowLayout {
+                Caption { text: "ΔX" }
+                Distance { id: dx }
+                Caption { text: "ΔY" }
+                Distance { id: dy }
+            }
+            RowLayout {
+                PadButton { text: "Center"; onClicked: { pathView.centerDesign(); placement.sync() } }
+                PadButton { text: "Reset"; onClicked: { pathView.resetPlacement(); placement.sync() } }
+            }
+            RowLayout {
+                PadButton { text: "Close"; onClicked: placement.close() }
+                PadButton {
+                    text: "Apply"
+                    ink: root.mint
+                    enabled: dx.acceptableInput && dy.acceptableInput && isFinite(Number(dx.text)) && isFinite(Number(dy.text))
+                    onClicked: { pathView.setOffset(Number(dx.text),Number(dy.text)); placement.sync() }
+                }
+            }
         }
     }
 }

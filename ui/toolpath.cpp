@@ -68,6 +68,7 @@ Toolpath readProgram(const QString &fileName)
     while (!file.atEnd()) {
         ++number;
         const QByteArray raw = file.readLine(8193);
+        result.source += raw;
         if (raw.size() > 8192 || file.pos() > maxBytes)
             return fail("Input too long");
         QString line = QString::fromUtf8(raw).toUpper();
@@ -139,6 +140,8 @@ Toolpath readProgram(const QString &fileName)
             if (values.contains('Y')) target.setY(base.y() + unit * values['Y']);
             QPainterPath &path = motion == 0 ? result.travel :
                                  spindle && power > 0 ? result.powered : result.feed;
+            if (!result.moves) result.initialRapid = motion == 0 && position != target;
+            if (!result.moves) result.originRapid = motion == 0 && position == target;
             path.moveTo(position);
             if (motion < 2) {
                 path.lineTo(target);
@@ -163,4 +166,102 @@ Toolpath readProgram(const QString &fileName)
     if (result.travel.isEmpty() && result.feed.isEmpty() && result.powered.isEmpty())
         return fail("No XY motion found");
     return result;
+}
+
+QPainterPath Toolpath::placedTravel(QPointF shift) const
+{
+    auto path = travel.translated(shift);
+    if (originRapid && !shift.isNull()) {
+        QPainterPath first;
+        first.lineTo(shift);
+        first.addPath(path);
+        return first;
+    }
+    if (initialRapid && !path.isEmpty())
+        path.setElementPositionAt(0, 0, 0);
+    return path;
+}
+
+#include <QTemporaryFile>
+
+QString Toolpath::exportCopy(const QString &path, QPointF shift) const
+{
+    if (!error.isEmpty() || !moves || endsEnabled) return "Check program and final stop";
+    QTemporaryFile temp;
+    if (!temp.open()) return "Cannot stage copy";
+    const QRegularExpression token(R"(([A-Z])\s*([+-]?(?:\d+\.?\d*|\.\d+)))");
+    bool metric = false, absolute = false, started = false;
+    for (qsizetype pos = 0; pos < source.size();) {
+        auto end = source.indexOf('\n', pos);
+        if (end < 0) end = source.size()-1;
+        auto raw = source.mid(pos, end-pos+1);
+        pos = end+1;
+        QString code = QString::fromLatin1(raw);
+        bool comment = false;
+        for (int i=0; i<code.size(); ++i) {
+            auto c = code.at(i);
+            if (!comment && c == ';') { code.truncate(i); break; }
+            if (c == '(') {
+                if (comment) return "Nested comment";
+                comment = true;
+            }
+            if (comment) code[i] = ' ';
+            else if (c.unicode()>127) return "Invalid command";
+            if (c == ')') comment = false;
+        }
+        if (comment) return "Unclosed comment";
+        auto words = token.globalMatch(code.toUpper());
+        bool x=false, y=false, arc=false;
+        int motion=-1;
+        int delta=0;
+        while (words.hasNext()) {
+            auto m = words.next();
+            auto key = m.captured(1).front();
+            double v = m.captured(2).toDouble();
+            if (key == 'G') {
+                if (v == 21) metric = true;
+                if (v == 90) absolute = true;
+                if (v == 20 || v == 91 || v == 92 || (started && v == 54))
+                    return "Requires fixed absolute mm coordinates";
+                if (v >= 0 && v <= 3) {
+                    if (motion != -1) return "Multiple motion codes";
+                    motion = int(v);
+                }
+            }
+            if (key == 'Z') return "XY programs only";
+            if (key == 'I' || key == 'J' || key == 'R') arc=true;
+            if (key != 'X' && key != 'Y') continue;
+            x |= key == 'X';
+            y |= key == 'Y';
+            const double value = v + (key == 'X' ? shift.x() : shift.y());
+            const auto number = QByteArray::number(value,'f',6);
+            raw.replace(m.capturedStart(2)+delta, m.capturedLength(2), number);
+            delta += number.size()-m.capturedLength(2);
+        }
+        if (!started && (x || y || arc)) {
+            if (!metric || !absolute || !x || !y || motion != 0)
+                return "Need G21 G90 and first G0 with X and Y";
+            started = true;
+        }
+        if (temp.write(raw) != raw.size()) return "Copy staging failed";
+    }
+    if (!started || !temp.flush()) return "Incomplete copy";
+    const auto check = readProgram(temp.fileName());
+    auto matches = [](const QPainterPath &a, const QPainterPath &b) {
+        if (a.elementCount() != b.elementCount()) return false;
+        for (int i=0; i<a.elementCount(); ++i) {
+            auto u=a.elementAt(i), v=b.elementAt(i);
+            if (u.type!=v.type || std::abs(u.x-v.x)>0.00001 || std::abs(u.y-v.y)>0.00001) return false;
+        }
+        return true;
+    };
+    if (!check.error.isEmpty() || check.moves != moves ||
+        !matches(check.feed,feed.translated(shift)) ||
+        !matches(check.powered,powered.translated(shift)) ||
+        !matches(check.travel,placedTravel(shift))) return "Copy differs from preview";
+    const auto bounds = check.bounds();
+    const QRectF bed(0,0,200,148);
+    if (!bed.contains(bounds.topLeft()) || !bed.contains(bounds.bottomRight())) return "Outside bed";
+    if (!temp.copy(path)) return "Choose a new writable filename";
+    return {};
 }

@@ -5,7 +5,7 @@ import time
 import tty
 import unittest
 
-from powerspec import Controller, capabilities, laser_settings
+from powerspec import Controller, capabilities, laser_settings, identify_board, BOARD, FAN_BOARD
 
 
 class Checks(unittest.IsolatedAsyncioTestCase):
@@ -39,6 +39,13 @@ class Checks(unittest.IsolatedAsyncioTestCase):
         self.board.updated = time.monotonic() - 2
         with self.assertRaises(ValueError):
             await self.board.request(["home"])
+
+    def test_identity(self):
+        self.assertFalse(identify_board([BOARD])["fanBench"])
+        self.assertTrue(identify_board([FAN_BOARD, "[OPT:V,16,128]"])["fanBench"])
+        for invalid in ([], [BOARD, FAN_BOARD], ["[BOARD:Other]"]):
+            with self.assertRaises(ValueError):
+                identify_board(invalid)
 
     async def test_settings(self):
         task = asyncio.create_task(self.board.request(["settings"]))

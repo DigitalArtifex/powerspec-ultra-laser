@@ -15,6 +15,16 @@ import tty
 
 SOCKET = "/run/powerspec/control.sock"
 BOARD = "[BOARD:PowerSpec Ultra v0.1]"
+FAN_BOARD = "[BOARD:PowerSpec Ultra v0.6.1 FAN2 bench]"
+
+
+def identify_board(lines):
+    boards = [line for line in lines if line.startswith("[BOARD:")]
+    if boards not in ([BOARD], [FAN_BOARD]):
+        raise ValueError("unexpected board identity")
+    hardware = capabilities(lines)
+    hardware["fanBench"] = boards == [FAN_BOARD]
+    return hardware
 REALTIME = {"hold": b"\x82", "resume": b"\x81", "cancel": b"\x85", "reset": b"\x18"}
 
 
@@ -168,9 +178,7 @@ class Controller:
                 identity = await self.command("$I+")
                 if self.fd is None:
                     raise ConnectionError(self.problem)
-                if BOARD not in identity:
-                    raise ValueError("unexpected board identity")
-                self.hardware = capabilities(identity)
+                self.hardware = identify_board(identity)
                 self.verified = True
                 self.problem = None
                 self.last_event = None

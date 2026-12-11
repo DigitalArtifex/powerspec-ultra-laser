@@ -52,6 +52,8 @@ static bool set_current(GPIO_TypeDef *port, uint16_t pin, uint8_t wiper)
 
 void powerspec_init(void)
 {
+    // Keep the retired left cooling fan inactive until PWM takes ownership.
+    configure_output(GPIOF, GPIO_PIN_6, GPIO_PIN_RESET, GPIO_MODE_OUTPUT_PP);
     // Hold all five active-low driver enables off during current setup.
     configure_output(GPIOB, GPIO_PIN_6, GPIO_PIN_SET, GPIO_MODE_OUTPUT_PP);
     configure_output(GPIOE, GPIO_PIN_0, GPIO_PIN_SET, GPIO_MODE_OUTPUT_PP);

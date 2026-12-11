@@ -217,3 +217,62 @@ Existing motion commissioning remains available on the original board.
 
 Run python3 controller/test_checks.py for pseudo-terminal checks and the v0.4
 CTest commands for file and head regression tests.
+
+## v0.6.1 Left extruder fan bench target
+
+The left hotend cooling fan is PF6 (FAN2 on the family schematic). The right
+hotend fan is PC0. The dedicated bench target maps grblHAL's PWM-only spindle
+to PF6, alternate function 3, TIM10 channel 1. TIM5 retains XYZ step timing.
+PF6 starts low before motor current initialization. Both extruder sockets are
+available for future motion. The standard make target retains motion-only mode.
+
+Build with make -j4 fan2. The bench binary is build/fan2/powerspec-v0.6.1-fan2.bin.
+It has a distinct board identity and a separate build directory. Update the Pi
+service and UI as in v0.6. Under Checks look for the FAN2 bench identity and
+variable output support. Firmware defaults apply to fresh settings. Read the
+actual $32 setting after a firmware change.
+
+Bench use only. Keep the NEJE adapter and laser disconnected. The fan socket
+is a switched load connection. Its voltage, polarity, output topology and
+power-up behavior require measurement on the particular board. Never connect
+the fan terminal directly to the NEJE TTL input. The power stage requires an
+appropriate interface and independent safety controls before laser operation.
+The service accepts diagnostics and motion controls only. The firmware can
+produce PWM through grblHAL, including from a separate serial sender.
+
+## v0.7 Camera alignment
+
+1. Set object height under Focus. Keep the bed at the same Z for calibration and capture.
+2. Open Camera in the preview. Use Photo for a still image or Snap for a single frame. Enter /dev/video0, an HTTP(S) camera URL, an RTSP stream or rpi0. The installer includes ffmpeg. For rpi0 install rpicam-still or libcamera-still on the Pi.
+3. Use a flat reference at the work surface height with marks at the four corners of the 200 × 148 mm work area. Tap the marks in machine coordinate order (0,0), (200,0), (200,148), (0,148). Use Corners to redo calibration.
+4. Capture again with the workpiece in place. Drag the design to read the preview offset in millimeters. Reset XY clears it. Loading another job also resets placement. The offset does not edit G-code or move the machine.
+
+The app recalls calibration for the same source, resolution and object height. Recalibrate after moving the camera or bed, changing zoom or cropping, or changing the surface plane. Height selects a saved calibration. The perspective correction assumes a flat surface and does not correct lens distortion. Check alignment against known marks before relying on measurements.
+
+## v0.8 Live camera
+
+Open Camera, enter a video source and tap Live. USB and network video use ffmpeg.
+For rpi0 install rpicam-vid or libcamera-vid. Use Snap for a single-image URL.
+The preview targets 5 fps. Freeze holds the latest frame for corner calibration
+and design placement. Tap Live again to check placement. Leaving the panel
+stops streaming. A stalled feed times out after 12 seconds. A retained frame
+is a still image whenever the Live status disappears. Offsets remain preview-only.
+
+## v0.9 Placement
+
+Use Place in the preview to enter signed millimeter offsets. Apply updates the preview. Center and Reset act immediately. Center uses the design bounds excluding travel when available. The first rapid starts at the preview origin.
+
+## v1.0 Export positioned copies
+
+Import a job and select Place. Enter ΔX and ΔY and press Apply, or use Center.
+Export placed copy writes a new file with the applied offsets. Existing files
+are never replaced. Reimport the copy to inspect it with offsets reset to zero.
+Export uses the imported snapshot through the first M2 or M30. Later lines are
+omitted. The app neither transmits the copy nor commands motion.
+
+Supported jobs use explicit G21 and G90 before or on the first XY move, which
+must be G0 with both X and Y. Use a fixed coordinate system and no Z moves,
+G92, relative mode or unit changes. Arc offsets stay relative. The exporter
+reparses the output, checks all paths against the preview and checks bounds
+against the nominal 200 × 148 mm bed. This does not verify physical registration,
+the machine work origin or camera accuracy.

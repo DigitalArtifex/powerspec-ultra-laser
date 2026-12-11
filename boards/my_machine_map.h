@@ -1,5 +1,16 @@
 #pragma once
+#ifdef POWERSPEC_FAN2_BENCH
+#define BOARD_NAME "PowerSpec Ultra v0.6.1 FAN2 bench"
+// Left hotend fan. The board routes PF6 through the fan power stage.
+#undef DRIVER_SPINDLE_ENABLE
+#define DRIVER_SPINDLE_ENABLE SPINDLE_PWM
+#define AUXOUTPUT0_PORT GPIOF
+#define AUXOUTPUT0_PIN 6
+#define SPINDLE_PWM_PORT AUXOUTPUT0_PORT
+#define SPINDLE_PWM_PIN AUXOUTPUT0_PIN
+#else
 #define BOARD_NAME "PowerSpec Ultra v0.1"
+#endif
 #define STEP_OUTMODE GPIO_BITBAND
 #define DIRECTION_OUTMODE GPIO_BITBAND
 #define LIMIT_INMODE GPIO_BITBAND

@@ -1,3 +1,4 @@
+#include <QTemporaryDir>
 #include "toolpath.h"
 #include <QTemporaryFile>
 #include <cmath>
@@ -12,6 +13,16 @@ static Toolpath parse(const QByteArray &text)
 
 int main()
 {
+    QTemporaryDir dir;
+    const auto out = dir.filePath("out.nc");
+    if (!parse("G21G90\nG0X0Y0\nG1X10").exportCopy(out+"zero",{1,1}).isEmpty()) qFatal("Origin export failed");
+    const auto src = parse("G21 G90\nG0 X10Y20\nG1 X50 (X15) ; Y19\nY80\nM5\n");
+    if (!src.exportCopy(out,{-5,3}).isEmpty() || readProgram(out).bounds(false)!=QRectF(5,23,40,60) ||
+        !readProgram(out).source.contains("(X15) ; Y19") || src.exportCopy(out,{1,1}).isEmpty() ||
+        src.exportCopy(out+"bad",{170,0}).isEmpty() ||
+        parse("G21G91\nG0X2Y5\nG1X10").exportCopy(out+"rel",{1,1}).isEmpty()) qFatal("Export validation failed");
+    const auto travel = parse("G0 X30 Y40\nG1 X50").placedTravel({-10,-20});
+    if (travel.boundingRect() != QRectF(0,0,20,20)) qFatal("Incorrect rapid origin");
     const auto live = parse("M4 S420\nG1 X2 S750\nS100");
     if (live.peakS != 750 || !live.dynamicMode || live.constantMode || !live.endsEnabled)
         qFatal("Missed dynamic command or missing stop");
