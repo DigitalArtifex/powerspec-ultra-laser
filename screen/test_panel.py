@@ -42,6 +42,13 @@ class Panel(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data, '195F'+'7'*63+'2')
         self.assertEqual(list(changed),[2399])
 
+    def test_idle_is_silent(self):
+        idle = [[459,3739,0], [426,3739,0], [450,3741,0]] * 100
+        readings = idle + [[1721,1081,342]] * 3 + idle[:2]
+        with patch.object(bridge, 'exchange', side_effect=readings), patch.object(bridge.time, 'sleep'), patch('builtins.print') as log:
+            self.assertEqual(bridge.capture_point(lambda msg: None), (1721,1081))
+        log.assert_called_once_with('Touch down X=1721 Y=1081 Z1=342', flush=True)
+
     def test_contact(self):
         up = [0,352,0]
         down = [1721,1081,342]
@@ -58,6 +65,18 @@ class Panel(unittest.IsolatedAsyncioTestCase):
         with patch.object(bridge, 'exchange', side_effect=[up,up,a,b,a,up,up,b,b,b,up,up]), patch.object(bridge.time,'sleep'):
             self.assertEqual(bridge.capture_point(messages.append), (1500,1100))
         self.assertIn('Moved - try again',messages)
+
+    def test_second_target_release_drift(self):
+        up = [450,3741,0]
+        readings = [up,up,[3135,3535,240],[3362,3557,459],[3354,3491,445],
+                    [3355,3513,456], [3036,3576,348],up,[3154,3425,245],up,up]
+        events = []
+        with patch.object(bridge, 'exchange', side_effect=readings), patch.object(bridge.time,'sleep'):
+            self.assertEqual(bridge.capture_point(events.append), (3355,3513))
+        self.assertEqual(events, ['Press the cross','Hold steady','Release now'])
+
+    def test_drag_does_not_lock(self):
+        self.assertIsNone(bridge.stable_point([(2000+i*110,3000) for i in range(7)]))
 
     def test_touch(self):
         raw = [(3500,300),(3500,3500),(400,300),(400,3500)]

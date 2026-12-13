@@ -210,45 +210,57 @@ def read_touch():
     return (x,y) if z>=100 else None
 
 
+def stable_point(samples):
+    # Reject a lone spike without letting a drag across the target qualify.
+    if len(samples) < 3:
+        return None
+    cx, cy = (statistics.median(axis) for axis in zip(*samples))
+    close = [(x,y) for x,y in samples if abs(x-cx)<=80 and abs(y-cy)<=80]
+    if len(close)<3 or len(close)*3 < len(samples)*2:
+        return None
+    xs,ys = zip(*close)
+    if max(xs)-min(xs)>125 or max(ys)-min(ys)>125:
+        return None
+    return statistics.median(xs), statistics.median(ys)
+
+
 def capture_point(feedback):
     samples = []
     armed = False
     released = 0
-    last_log = -10
+    locked = None
     while True:
         time.sleep(.025)
         reply = exchange('T')
         if reply is None:
             continue
         x, y, z = reply
-        now = time.monotonic()
-        if now-last_log >= 5:
-            print(f'Touch raw X={x} Y={y} Z1={z} armed={armed} samples={len(samples)}', flush=True)
-            last_log = now
         if z < 100:
             released += 1
             if released < 2:
                 continue
+            if locked is not None:
+                return locked
             if not armed:
                 armed = True
                 feedback('Press the cross')
-            if len(samples) >= 3:
-                xs, ys = zip(*samples)
-                if max(xs)-min(xs) <= 100 and max(ys)-min(ys) <= 100:
-                    return statistics.median(xs), statistics.median(ys)
-                feedback('Moved - try again')
             elif samples:
-                feedback('Hold a little longer')
+                feedback('Moved - try again' if len(samples)>=3 else 'Hold a little longer')
             samples.clear()
-        else:
-            released = 0
-            if armed:
-                samples.append((x,y))
-                samples = samples[-7:]
-                if len(samples) == 1:
-                    print(f'Touch down X={x} Y={y} Z1={z}', flush=True)
-                if len(samples) == 3:
-                    feedback('Release now')
+            continue
+        released = 0
+        if not armed or locked is not None:
+            continue
+        if not samples:
+            print(f'Touch down X={x} Y={y} Z1={z}', flush=True)
+        samples.append((x,y))
+        samples = samples[-7:]
+        locked = stable_point(samples)
+        if locked is not None:
+            # Once the target turns amber, ignore movement during lift-off.
+            feedback('Release now')
+        elif len(samples) == 3:
+            feedback('Hold steady')
 
 
 def calibrate(old, palette):
