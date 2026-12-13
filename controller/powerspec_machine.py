@@ -4,7 +4,9 @@ import logging
 import math
 from pathlib import Path
 
-DEFAULT = Path.home() / "powerspec_data/config/machine.cfg"
+
+def default_path():
+    return Path.home() / "powerspec_data/config/machine.cfg"
 
 
 def load(path):

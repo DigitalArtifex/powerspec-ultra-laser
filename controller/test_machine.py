@@ -25,6 +25,13 @@ class Machine(unittest.IsolatedAsyncioTestCase):
             self.board.update(dict.fromkeys(self.profile["homing"], 30))
         return []
 
+    def test_without_home(self):
+        import runpy
+        from unittest.mock import patch
+        with patch.object(Path, "home", side_effect=RuntimeError("No home")):
+            module = runpy.run_path(str(TEMPLATE.with_name("powerspec_machine.py")))
+            self.assertEqual(module["load"](TEMPLATE), self.profile)
+
     def test_template(self):
         self.assertEqual(self.profile["travel"], [200, 148, 150])
         self.assertEqual(self.profile["settings"], {

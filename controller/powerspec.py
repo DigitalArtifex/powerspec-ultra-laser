@@ -374,7 +374,7 @@ if __name__ == "__main__":
     options = parser.parse_args()
     try:
         if options.args[0] == "check-config" and len(options.args) <= 2:
-            print(json.dumps(machine.load(options.args[1] if len(options.args) == 2 else machine.DEFAULT), indent=2))
+            print(json.dumps(machine.load(options.args[1] if len(options.args) == 2 else machine.default_path()), indent=2))
         elif options.args[0] == "serve" and len(options.args) == 2:
             asyncio.run(serve(options.args[1], options.socket))
         else:
