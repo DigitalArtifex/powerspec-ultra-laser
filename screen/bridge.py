@@ -210,30 +210,65 @@ def read_touch():
     return (x,y) if z>=100 else None
 
 
+def capture_point(feedback):
+    samples = []
+    armed = False
+    released = 0
+    last_log = -10
+    while True:
+        time.sleep(.025)
+        reply = exchange('T')
+        if reply is None:
+            continue
+        x, y, z = reply
+        now = time.monotonic()
+        if now-last_log >= 5:
+            print(f'Touch raw X={x} Y={y} Z1={z} armed={armed} samples={len(samples)}', flush=True)
+            last_log = now
+        if z < 100:
+            released += 1
+            if released < 2:
+                continue
+            if not armed:
+                armed = True
+                feedback('Press the cross')
+            if len(samples) >= 3:
+                xs, ys = zip(*samples)
+                if max(xs)-min(xs) <= 100 and max(ys)-min(ys) <= 100:
+                    return statistics.median(xs), statistics.median(ys)
+                feedback('Moved - try again')
+            elif samples:
+                feedback('Hold a little longer')
+            samples.clear()
+        else:
+            released = 0
+            if armed:
+                samples.append((x,y))
+                samples = samples[-7:]
+                if len(samples) == 1:
+                    print(f'Touch down X={x} Y={y} Z1={z}', flush=True)
+                if len(samples) == 3:
+                    feedback('Release now')
+
+
 def calibrate(old, palette):
     points = []
     for x,y in TARGETS:
         img = Image.new('RGB',(WIDTH,HEIGHT),'#10141b')
         pen = ImageDraw.Draw(img)
-        pen.text((158,150),'Hold the cross, then release',fill='white')
-        pen.line((x-14,y,x+14,y),fill='#43bd93',width=3)
-        pen.line((x,y-14,x,y+14),fill='#43bd93',width=3)
-        while not draw(img,old,palette):
-            pass
-        samples, armed = [], False
-        while True:
-            time.sleep(.03)
-            raw = read_touch()
-            if raw is False:
-                continue
-            if raw is None:
-                armed = True
-                if len(samples)>=3:
-                    points.append(tuple(statistics.median(v) for v in zip(*samples)))
-                    break
-                samples.clear()
-            elif armed:
-                samples.append(raw)
+
+        def feedback(message):
+            print(f'Calibration {len(points)+1}/4: {message}', flush=True)
+            colour = '#f5be52' if message == 'Release now' else '#43bd93'
+            pen.rectangle((105,135,375,185),fill='#10141b')
+            pen.text((140,150),f'{len(points)+1}/4  {message}',fill='white')
+            pen.line((x-14,y,x+14,y),fill=colour,width=3)
+            pen.line((x,y-14,x,y+14),fill=colour,width=3)
+            while not draw(img,old,palette):
+                pass
+
+        feedback('Lift finger to begin')
+        points.append(capture_point(feedback))
     matrix = fit(points[:3])
     a,b = project(matrix, points[3])
     if abs(a-x)>16 or abs(b-y)>16:

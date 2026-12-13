@@ -42,6 +42,23 @@ class Panel(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data, '195F'+'7'*63+'2')
         self.assertEqual(list(changed),[2399])
 
+    def test_contact(self):
+        up = [0,352,0]
+        down = [1721,1081,342]
+        readings = [down,up,up,down,up,up,down,None,up,down,down,up,up]
+        messages = []
+        with patch.object(bridge, 'exchange', side_effect=readings), patch.object(bridge.time,'sleep'):
+            self.assertEqual(bridge.capture_point(messages.append), (1721,1081))
+        self.assertEqual(messages,['Press the cross','Hold a little longer','Release now'])
+
+    def test_unstable(self):
+        up = [0,352,0]
+        a, b = [1200,1100,220], [1500,1100,220]
+        messages = []
+        with patch.object(bridge, 'exchange', side_effect=[up,up,a,b,a,up,up,b,b,b,up,up]), patch.object(bridge.time,'sleep'):
+            self.assertEqual(bridge.capture_point(messages.append), (1500,1100))
+        self.assertIn('Moved - try again',messages)
+
     def test_touch(self):
         raw = [(3500,300),(3500,3500),(400,300),(400,3500)]
         matrix = bridge.fit(raw[:3])

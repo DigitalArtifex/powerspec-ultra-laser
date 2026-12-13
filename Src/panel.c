@@ -67,6 +67,12 @@ static void setup_panel(void)
     HAL_GPIO_Init(GPIOG, &pin);
     pin.Pin = GPIO_PIN_13;
     HAL_GPIO_Init(GPIOD, &pin);
+    // The Inventor ADS1118 shares PA5/6/7 with the XPT2046. Keep its
+    // active-low CS deasserted before driving the clock or sampling MISO.
+    GPIOA->BSRR = GPIO_PIN_4;
+    pin.Pin = GPIO_PIN_4;
+    HAL_GPIO_Init(GPIOA, &pin);
+    GPIOA->BSRR = (GPIO_PIN_5 | GPIO_PIN_7) << 16;
     pin.Pin = GPIO_PIN_5 | GPIO_PIN_7;
     HAL_GPIO_Init(GPIOA, &pin);
     pin.Mode = GPIO_MODE_INPUT;
@@ -119,10 +125,12 @@ static unsigned sample(unsigned cmd)
 static void touch(void)
 {
     GPIOG->BSRR = GPIO_PIN_9 << 16;
+    pause_us();
     unsigned z = sample(0xb0);
     unsigned x = sample(0xd0);
     unsigned y = sample(0x90);
     unsigned end = sample(0xb0);
+    pause_us();
     GPIOG->BSRR = GPIO_PIN_9;
     char line[42];
     unsigned pressure = z==4095 || end==4095 ? 0 : (z<end ? z : end);
