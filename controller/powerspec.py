@@ -10,6 +10,7 @@ import math
 import os
 import sys
 import termios
+import struct
 import time
 import tty
 
@@ -80,6 +81,7 @@ class Controller:
         self.fd = None
         self.pending = None
         self.problem = "waiting for USB"
+        self.startup = []
         self.last_event = None
         self.report = {}
         self.verified = False
@@ -124,6 +126,11 @@ class Controller:
             while b"\n" in self.buffer:
                 raw, self.buffer = self.buffer.split(b"\n", 1)
                 line = raw.strip().decode("ascii", "replace")
+                if line and not self.verified:
+                    self.startup.append(line[:160])
+                    self.startup = self.startup[-6:]
+                    if "power on self-test (POS) failed" in line:
+                        raise ConnectionError(line)
                 if line.startswith("<") and line.endswith(">"):
                     self.report = parse_status(line)
                     if "accessories" in self.report:
@@ -158,7 +165,11 @@ class Controller:
         try:
             return await asyncio.wait_for(self.pending, timeout)
         except asyncio.TimeoutError:
-            self.disconnect("command timed out, outcome unknown")
+            if line == "$I+":
+                detail = " | ".join(self.startup) or (repr(self.buffer[:80]) if self.buffer else "no USB data")
+                self.disconnect("$I+ timed out waiting for ok: " + detail)
+            else:
+                self.disconnect("command timed out, outcome unknown")
             raise ConnectionError(self.problem) from None
         finally:
             self.pending = None
@@ -172,9 +183,15 @@ class Controller:
                 attrs = termios.tcgetattr(self.fd)
                 attrs[4] = attrs[5] = termios.B115200
                 termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
-                termios.tcflush(self.fd, termios.TCIFLUSH)
+                # usb_serial.c gates replies on DTR and stream.c queues a banner at 200 ms.
+                self.startup = []
+                if os.path.realpath(device).startswith("/dev/ttyACM"):
+                    fcntl.ioctl(self.fd, termios.TIOCMBIS, struct.pack("I", termios.TIOCM_DTR))
                 self.buffer = b""
                 asyncio.get_running_loop().add_reader(self.fd, self.receive)
+                await asyncio.sleep(0.4)
+                if self.fd is None:
+                    raise ConnectionError(self.problem)
                 identity = await self.command("$I+")
                 if self.fd is None:
                     raise ConnectionError(self.problem)
@@ -210,8 +227,11 @@ class Controller:
         if not isinstance(args, list) or not args or not all(isinstance(a, str) for a in args):
             raise ValueError("expected an array of command strings")
         action, *params = args
+        if action == "status" and params:
+            raise ValueError("Use powerspec status without a device. The service uses /etc/default/powerspec.")
         if action == "status" and not params:
-            return dict(self.report, connected=self.verified, problem=self.problem,
+            return dict(self.report, controllerVersion="1.0.2", connected=self.verified, problem=self.problem,
+                        startup=self.startup if not self.verified else [],
                         event=self.last_event, pending=self.pending is not None,
                         hardware=self.hardware, settings=self.settings,
                         accessories=self.accessories, motionFault=self.motion_fault())
@@ -256,6 +276,7 @@ class Controller:
 
 
 async def serve(device, path):
+    logging.info("PowerSpec controller 1.0.2 on %s", device)
     controller = Controller()
 
     async def handle(reader, writer):

@@ -63,6 +63,29 @@ class SerialTest(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual(status["MPos"], [1, 2, 3])
 
+    def test_startup_window(self):
+        for _ in range(100):
+            if os.path.exists(self.path):
+                break
+            time.sleep(.01)
+        self.assertFalse(select.select([self.master], [], [], .21)[0])
+        os.write(self.master, b"GrblHAL 1.1f ready\r\n")
+        self.identify()
+        self.assertTrue(self.request("status")["connected"])
+        self.assertIn("without a device", self.request("status", "/dev/ttyACM0")["error"])
+
+    def test_no_ack(self):
+        self.expect(b"$I+\n")
+        os.write(self.master, b"[BOARD:PowerSpec Ultra v0.1]\r\n")
+        for _ in range(55):
+            status = self.request("status")
+            if "timed out" in (status["problem"] or ""):
+                break
+            time.sleep(.1)
+        self.assertFalse(status["connected"])
+        self.assertIn("PowerSpec Ultra", status["problem"])
+        self.identify()
+
     def test_wrong_board(self):
         self.expect(b"$I+\n")
         os.write(self.master, b"[BOARD:Other]\nok\n")

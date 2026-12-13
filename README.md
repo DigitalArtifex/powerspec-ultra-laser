@@ -276,3 +276,49 @@ G92, relative mode or unit changes. Arc offsets stay relative. The exporter
 reparses the output, checks all paths against the preview and checks bounds
 against the nominal 200 × 148 mm bed. This does not verify physical registration,
 the machine work origin or camera accuracy.
+
+## PowerSpec USB firmware updates
+
+Run from the laser repository on the Pi as a user with serial access and sudo.
+Finish any job and disconnect laser and heater power before entering DFU.
+This updater assumes the direct-flash STM32F407 layout at 0x08000000.
+
+    sudo apt install dfu-util make gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
+    python3 tools/update-board.py
+
+The updater pulls with --ff-only, stops the active powerspec service, checks the
+USB board identity and state, builds the installed variant in a fresh directory,
+and requests $DFU. It follows the physical USB port, skips the settings sector,
+compares application readback, writes the vector sector with leave, then checks
+the returning board identity before restarting a previously active service.
+Use --no-pull for local changes or --build-only to validate without USB.
+Use --variant fan2 or --variant standard to deliberately select a build.
+
+For first conversion only, run the following with the actual Klipper port.
+This replaces direct-flash Klipper. It requires USB Klipper with working
+1200 baud bootloader entry, saves 1 MiB of flash in the home directory before
+writing, initializes the settings sector and leaves Klipper stopped. Keep a
+separate copy of the Pi configuration. Install the laser service using the
+command printed on success. Keep Klipper from starting on subsequent boots
+if the Pi is dedicated to this board.
+
+    python3 tools/update-board.py --from-klipper /dev/ttyACM0
+
+After a failed handoff or write, check the service and board state. If still in
+DFU, inspect dfu-util -l and use the exact physical port reported for that board.
+For example, for a standard laser board already in DFU use the following.
+
+    python3 tools/update-board.py --no-pull --dfu 1-1.2 --variant standard
+
+Recovery mode lacks serial identity checks and preserves sector 1. It does
+not create a conversion backup. Start powerspec.service manually if it
+was already stopped before recovery.
+
+## v1.0.2 USB identity
+
+USB now advertises PowerSpec / Ultra Laser GRBL. VID, PID, the per-MCU serial
+and the grblHAL board reports are unchanged. Run the updater from the checkout
+with python3 tools/update-board.py --no-pull after applying local patches.
+The updater checks the new by-id link against the returning port, then migrates
+the matching service device. Reinstall the Pi controller with
+sudo ./controller/install.sh to deploy the updated service.

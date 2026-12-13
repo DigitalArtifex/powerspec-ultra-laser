@@ -9,7 +9,10 @@ if [[ $# == 1 ]]; then
     device=$1
 else
     shopt -s nullglob
-    devices=(/dev/serial/by-id/*)
+    devices=(/dev/serial/by-id/usb-PowerSpec_Ultra_Laser_GRBL_*-if00)
+    if (( ${#devices[@]} == 0 )); then
+        devices=(/dev/serial/by-id/usb-STMicroelectronics_STM32_Virtual_ComPort_*-if00)
+    fi
     if [[ $# != 0 || ${#devices[@]} != 1 ]]; then
         echo "Specify one device: sudo ./controller/install.sh /dev/ttyACM0" >&2
         exit 1
@@ -28,6 +31,19 @@ printf 'DEVICE=%s\n' "$device" > /etc/default/powerspec.tmp
 mv /etc/default/powerspec.tmp /etc/default/powerspec
 systemctl daemon-reload
 systemctl enable powerspec.service
+echo "Installed PowerSpec USB controller 1.0.2 for $device"
 systemctl restart powerspec.service
 systemctl is-active powerspec.service
-echo "Device $device. Check board identity with powerspec status."
+echo "Checking board identity and first status report on $device"
+for attempt in {1..32}; do
+    if result=$(/usr/local/bin/powerspec status 2>/dev/null) &&
+       python3 -c 'import json,sys; s=json.load(sys.stdin); sys.exit(0 if s.get("connected") and s.get("state") else 1)' <<<"$result"; then
+        echo "$result"
+        exit 0
+    fi
+    sleep 0.2
+done
+echo "Service installed, but board did not confirm readiness." >&2
+/usr/local/bin/powerspec status || true
+journalctl -u powerspec.service -n 8 --no-pager || true
+exit 1
