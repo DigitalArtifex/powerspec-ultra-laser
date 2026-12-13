@@ -82,7 +82,15 @@ ApplicationWindow {
                 radius: 5
                 color: mode === "Idle" ? mint : online ? "#ffbe70" : "#ed8585"
             }
-            Caption { text: mode; color: "white"; font.bold: true }
+            PadButton {
+                Layout.maximumHeight: compact ? 32 : 40
+                Layout.preferredWidth: compact ? 87 : 162
+                Layout.maximumWidth: compact ? 87 : 162
+                enabled: !endpoint.kiosk && !machine.busy
+                text: (endpoint.host ? "SSH " : "") + mode
+                clip: true
+                onClicked: connection.open()
+            }
         }
         Checks {
             id: checks
@@ -306,11 +314,11 @@ ApplicationWindow {
         RowLayout {
             Caption {
                 Layout.fillWidth: true
-                text: dataNow.problem || dataNow.motionFault || fault || dataNow.event || ""
+                text: endpoint.problem || dataNow.problem || dataNow.motionFault || fault || dataNow.event || ""
                 color: "#ffc582"
                 elide: Text.ElideRight
             }
-            Caption { text: "v1.0" }
+            Caption { text: "v1.1" }
         }
     }
 
@@ -387,6 +395,50 @@ ApplicationWindow {
                     enabled: dx.acceptableInput && dy.acceptableInput && isFinite(Number(dx.text)) && isFinite(Number(dy.text))
                     onClicked: { pathView.setOffset(Number(dx.text),Number(dy.text)); placement.sync() }
                 }
+            }
+        }
+    }
+
+    Popup {
+        id: connection
+        anchors.centerIn: parent
+        width: Math.min(root.width-30,410)
+        height: 244
+        modal: true
+        background: Rectangle { color: "#182434"; radius: 12 }
+        onOpened: { host.text=endpoint.host; port.text=endpoint.port.toString(); issue.text="" }
+        ColumnLayout {
+            anchors.fill: parent
+            Caption { text: "Controller · " + (endpoint.host || "Local"); Layout.fillWidth: true; elide: Text.ElideRight }
+            RowLayout {
+                TextField { id: host; placeholderText: "user@host"; Layout.fillWidth: true; selectByMouse: true }
+                TextField { id: port; Layout.preferredWidth: 75; validator: IntValidator {bottom:1;top:65535} }
+            }
+            Caption {
+                id: issue
+                Layout.fillWidth: true
+                color: "#ffbe70"
+                visible: !!text
+            }
+            Caption {
+                text: endpoint.problem || dataNow.problem || ""
+                wrapMode: Text.WrapAnywhere
+                Layout.fillWidth: true
+                maximumLineCount: 4
+                elide: Text.ElideRight
+            }
+            RowLayout {
+                PadButton { text:"Local"; onClicked: { endpoint.select("",22); connection.close() } }
+                PadButton {
+                    text: "SSH"
+                    ink: root.mint
+                    enabled: !!host.text.trim() && port.acceptableInput
+                    onClicked: {
+                        if (endpoint.select(host.text,Number(port.text))) connection.close()
+                        else issue.text="Check SSH user, host and port"
+                    }
+                }
+                PadButton { text:"Close"; onClicked:connection.close() }
             }
         }
     }

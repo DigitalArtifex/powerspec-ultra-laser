@@ -79,6 +79,8 @@ def jog(axis, distance, feed):
 class Controller:
     def __init__(self):
         self.fd = None
+        self.panel_free = asyncio.Event()
+        self.panel_free.set()
         self.pending = None
         self.problem = "waiting for USB"
         self.startup = []
@@ -226,6 +228,10 @@ class Controller:
     async def request(self, args):
         if not isinstance(args, list) or not args or not all(isinstance(a, str) for a in args):
             raise ValueError("expected an array of command strings")
+        # Hold, cancel and reset must bypass display traffic. Other requests
+        # wait for at most one in-flight panel exchange before checking state.
+        if args[0] not in ("panel", "hold", "cancel", "reset"):
+            await self.panel_free.wait()
         action, *params = args
         if action == "status" and params:
             raise ValueError("Use powerspec status without a device. The service uses /etc/default/powerspec.")
@@ -249,6 +255,25 @@ class Controller:
             if action == "reset":
                 self.disconnect("reset requested")
             return {"sent": action}
+        if action == "panel" and len(params) == 1:
+            data = params[0]
+            if data != "T" and not (1 <= len(data) <= 222 and all(c in "0123456789ABCDEF" for c in data)):
+                raise ValueError("invalid panel packet")
+            if self.pending or not self.panel_free.is_set():
+                raise ValueError("panel busy")
+            self.panel_free.clear()
+            try:
+                reply = await self.command("$LCD=" + data, 2)
+                if data == "T":
+                    for line in reply:
+                        if line.startswith("[TOUCH:") and line.endswith("]"):
+                            point = [int(v) for v in line[7:-1].split(",")]
+                            if len(point) == 3 and all(0 <= v <= 4095 for v in point):
+                                return {"panel": point}
+                    raise ValueError("missing panel response")
+                return {"panel": True}
+            finally:
+                self.panel_free.set()
         if action == "settings" and not params:
             if self.pending:
                 raise ValueError("another command is pending")

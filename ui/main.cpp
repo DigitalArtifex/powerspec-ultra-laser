@@ -1,4 +1,6 @@
 #include "heads.h"
+#include "link.h"
+#include <QCommandLineParser>
 #include <QStandardPaths>
 #include "preview.h"
 #include <QApplication>
@@ -20,8 +22,16 @@ public:
     QVariantMap status() const { return report; }
     bool busy() const { return waiting; }
 
-    Machine()
+    explicit Machine(Link &link) : endpoint(link)
     {
+        connect(&link, &Link::switched, this, [this] {
+            ++session;
+            ++generation;
+            report.clear();
+            waiting = polling = false;
+            emit changed();
+            refresh();
+        });
         connect(&poll, &QTimer::timeout, this, &Machine::refresh);
         poll.start(250);
         refresh();
@@ -49,6 +59,8 @@ signals:
     void message(QString text);
 
 private:
+    Link &endpoint;
+    int session = 0;
     QTimer poll;
     QVariantMap report;
     bool polling = false;
@@ -69,11 +81,12 @@ private:
         auto socket = new QLocalSocket(this);
         const auto action = args.first();
         const int sequence = generation;
-        auto finish = [this, socket, action, motion, sequence](QJsonObject result) {
+        auto finish = [this, socket, action, motion, sequence, epoch=session](QJsonObject result) {
             if (socket->property("finished").toBool())
                 return;
             socket->setProperty("finished", true);
             socket->deleteLater();
+            if (epoch != session) return;
             const bool ok = result.value("ok").toBool();
             const QString failure = result.value("error").toString("Invalid service response");
             if (action == "status") {
@@ -90,7 +103,8 @@ private:
             }
             emit changed();
         };
-        connect(socket, &QLocalSocket::connected, socket, [socket, args] {
+        connect(socket, &QLocalSocket::connected, socket, [this, socket, args, epoch=session] {
+            if (epoch != session || socket->property("finished").toBool()) return;
             socket->write(QJsonDocument(QJsonArray::fromStringList(args))
                           .toJson(QJsonDocument::Compact) + '\n');
         });
@@ -103,7 +117,7 @@ private:
         });
         QTimer::singleShot(action == "home" ? 605000 : (motion || action == "settings") ? 5500 : 1200,
                            socket, [finish] { finish({{"error", "Service timed out"}}); });
-        socket->connectToServer("/run/powerspec/control.sock");
+        socket->connectToServer(endpoint.path());
     }
 };
 
@@ -111,13 +125,27 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     app.setApplicationName("PowerSpec Laser");
-    Machine machine;
+    QCommandLineParser parser;
+    parser.addHelpOption();
+    parser.addOption({"local","Lock this session to the local controller"});
+    parser.addOption({"ssh","Remote Pi user@host","target"});
+    parser.addOption({"port","SSH port","port","22"});
+    parser.addPositionalArgument("job","Optional G-code file","[job]");
+    parser.process(app);
+    Link link(parser.isSet("local"), !parser.isSet("ssh"));
+    if (parser.isSet("ssh") && (parser.value("ssh").isEmpty() ||
+        !link.select(parser.value("ssh"),parser.value("port").toInt()))) {
+        qWarning("Invalid SSH destination or incompatible --local");
+        return 2;
+    }
+    Machine machine(link);
     qmlRegisterType<Preview>("PowerSpec", 1, 0, "ToolpathView");
     Heads heads(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/heads.sqlite");
     QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty("endpoint", &link);
     engine.rootContext()->setContextProperty("heads", &heads);
     engine.rootContext()->setContextProperty("machine", &machine);
-    engine.rootContext()->setContextProperty("initialFile", app.arguments().value(1));
+    engine.rootContext()->setContextProperty("initialFile", parser.positionalArguments().value(0));
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

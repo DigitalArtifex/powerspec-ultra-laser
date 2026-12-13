@@ -1,0 +1,23 @@
+[Unit]
+Description=PowerSpec Laser touchscreen for %i
+After=powerspec.service
+Wants=powerspec.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=%i
+SupplementaryGroups=dialout
+RuntimeDirectory=powerspec-laser-%i
+RuntimeDirectoryMode=0700
+Environment=XDG_RUNTIME_DIR=/run/powerspec-laser-%i
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/local/lib/powerspec-screen/session.sh
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
