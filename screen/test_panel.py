@@ -1,6 +1,7 @@
 import asyncio
 import sys
 import unittest
+import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -77,6 +78,36 @@ class Panel(unittest.IsolatedAsyncioTestCase):
 
     def test_drag_does_not_lock(self):
         self.assertIsNone(bridge.stable_point([(2000+i*110,3000) for i in range(7)]))
+
+    def test_four_corner_noise(self):
+        raw = [(3500,300),(3500,3500),(400,300),(400,3740)]
+        old = bridge.fit(raw[:3])
+        self.assertGreater(abs(bridge.project(old,raw[3])[0]-439),16)
+        matrix = bridge.fit_four(raw)
+        for p, goal in zip(raw,bridge.TARGETS):
+            for a,b in zip(bridge.project(matrix,p),goal):
+                self.assertLessEqual(abs(a-b),16)
+        with self.assertRaises(ValueError):
+            bridge.fit_four([raw[0]]*4)
+
+    def test_retry_save_and_restart(self):
+        taps = [(3500,300),(3500,3500),(400,300),(3500,300),(400,3500)]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bridge,'draw',return_value=True), patch.object(
+                bridge,'capture_point',side_effect=taps) as read, patch.object(bridge.time,'sleep'):
+            config = Path(tmp)/'sub/touch.json'
+            old = {1:b'tile'}
+            matrix = bridge.load_or_calibrate(config,old,None)
+            self.assertEqual(old,{})
+            self.assertEqual(bridge.project(matrix,taps[-1]),(439,279))
+            self.assertEqual(list(matrix),bridge.load_or_calibrate(config,old,None))
+            self.assertEqual(read.call_count,5)
+
+    def test_unwritable_config_keeps_session(self):
+        matrix = (1,0,0,0,1,0)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bridge,'calibrate',return_value=matrix):
+            parent = Path(tmp)/'file'
+            parent.touch()
+            self.assertEqual(bridge.load_or_calibrate(parent/'touch.json',{},None),matrix)
 
     def test_touch(self):
         raw = [(3500,300),(3500,3500),(400,300),(400,3500)]

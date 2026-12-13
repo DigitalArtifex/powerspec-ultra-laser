@@ -1,6 +1,7 @@
 """Relay Cage pixels and pointer events through a private wayvnc socket."""
 
 import os
+import math
 import sys
 import socket
 import struct
@@ -263,28 +264,92 @@ def capture_point(feedback):
             feedback('Hold steady')
 
 
+def fit_four(points):
+    # Least squares affine fit. Center the raw coordinates before solving
+    # the two normal equations so every corner has equal weight.
+    mx, my = (sum(axis)/4 for axis in zip(*points))
+    rows = [(x-mx, y-my, u-239.5, v-159.5)
+            for (x,y),(u,v) in zip(points, TARGETS)]
+    xx = sum(x*x for x,y,u,v in rows)
+    xy = sum(x*y for x,y,u,v in rows)
+    yy = sum(y*y for x,y,u,v in rows)
+    det = xx*yy - xy*xy
+    if det < 1e8:
+        raise ValueError("Points too close")
+
+    def axis(index, center):
+        sx = sum(r[0]*r[index] for r in rows)
+        sy = sum(r[1]*r[index] for r in rows)
+        a, b = (sx*yy-sy*xy)/det, (sy*xx-sx*xy)/det
+        return a, b, center-a*mx-b*my
+
+    matrix = axis(2,239.5) + axis(3,159.5)
+    for raw, target in zip(points, TARGETS):
+        dx,dy = (abs(a-b) for a,b in zip(project(matrix,raw), target))
+        if max(dx,dy)>16:
+            raise ValueError(f'Corner mismatch ({dx}, {dy}) px')
+    return matrix
+
+
 def calibrate(old, palette):
-    points = []
-    for x,y in TARGETS:
+    points = [None]*4
+    index = 0
+    retries = 0
+    while True:
+        x,y = TARGETS[index]
         img = Image.new('RGB',(WIDTH,HEIGHT),'#10141b')
         pen = ImageDraw.Draw(img)
 
         def feedback(message):
-            print(f'Calibration {len(points)+1}/4: {message}', flush=True)
+            print(f'Calibration {index+1}/4: {message}', flush=True)
             colour = '#f5be52' if message == 'Release now' else '#43bd93'
             pen.rectangle((105,135,375,185),fill='#10141b')
-            pen.text((140,150),f'{len(points)+1}/4  {message}',fill='white')
+            pen.text((140,150),f'{index+1}/4  {message}',fill='white')
             pen.line((x-14,y,x+14,y),fill=colour,width=3)
             pen.line((x,y-14,x,y+14),fill=colour,width=3)
             while not draw(img,old,palette):
                 pass
 
-        feedback('Lift finger to begin')
-        points.append(capture_point(feedback))
-    matrix = fit(points[:3])
-    a,b = project(matrix, points[3])
-    if abs(a-x)>16 or abs(b-y)>16:
-        raise ValueError('Touch calibration missed fourth point')
+        feedback('Retry this cross' if retries else 'Lift finger to begin')
+        if retries:
+            time.sleep(.6)
+        points[index] = capture_point(feedback)
+        if None in points:
+            index += 1
+            continue
+        try:
+            return fit_four(points)
+        except ValueError as exc:
+            # Four points alone cannot identify which one was mistapped.
+            # Repeat the last target first, then revisit one at a time.
+            if retries:
+                index = (index - 1) % 4
+            retries += 1
+            print(f'{exc}. Retrying target {index+1}/4', flush=True)
+
+
+def load_or_calibrate(config, old, palette):
+    if config.exists():
+        try:
+            matrix = json.loads(config.read_text())
+            if (isinstance(matrix, list) and len(matrix)==6 and
+                    all(type(n) in (int,float) and math.isfinite(n) for n in matrix)
+                    and abs(matrix[0]*matrix[4]-matrix[1]*matrix[3]) > 1e-10):
+                print(f'Loaded touch calibration from {config}', flush=True)
+                return matrix
+            raise ValueError('Invalid touch matrix')
+        except (ValueError, OSError, OverflowError) as exc:
+            print(f'Cannot load {config}: {exc}', file=sys.stderr)
+    matrix = calibrate(old,palette)
+    try:
+        config.parent.mkdir(parents=True, exist_ok=True)
+        tmp = config.with_suffix('.tmp')
+        tmp.write_text(json.dumps(matrix))
+        tmp.replace(config)
+        print(f'Saved touch calibration to {config}', flush=True)
+    except OSError as exc:
+        print(f'Using session-only touch calibration. Cannot save {config}: {exc}', file=sys.stderr)
+    old.clear()
     return matrix
 
 
@@ -293,17 +358,12 @@ def main():
     palette = Image.new('P',(1,1))
     palette.putpalette(PALETTE)
     config = Path.home()/'.config/powerspec-laser/touch.json'
-    config.parent.mkdir(parents=True, exist_ok=True)
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:
         sock.settimeout(5)
         sock.connect(os.environ['POWERSPEC_RFB'])
         desktop = WaylandDesktop(sock)
-        if not config.exists():
-            matrix = calibrate(old,palette)
-            tmp = config.with_suffix('.tmp')
-            tmp.write_text(json.dumps(matrix))
-            tmp.replace(config)
-        matrix = json.loads(config.read_text())
+        matrix = load_or_calibrate(config,old,palette)
+        print('Touch calibration ready. Starting desktop capture.', flush=True)
         queue = []
         samples = []
         while True:
