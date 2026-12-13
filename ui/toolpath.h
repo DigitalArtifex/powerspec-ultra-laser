@@ -5,7 +5,7 @@ struct Toolpath {
     QPainterPath travel, feed, powered;
     QString error;
     QByteArray source;
-    QString exportCopy(const QString &path, QPointF shift) const;
+    QString exportCopy(const QString &path, QPointF shift, QRectF bed = QRectF(0,0,200,148)) const;
     bool initialRapid = false;
     bool originRapid = false;
     QPainterPath placedTravel(QPointF shift) const;

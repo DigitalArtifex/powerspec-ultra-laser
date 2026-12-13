@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 """Local PowerSpec motion service and command-line client."""
 import argparse
+import configparser
+import powerspec_machine as machine
 import asyncio
 import contextlib
 import fcntl
@@ -77,7 +79,9 @@ def jog(axis, distance, feed):
 
 
 class Controller:
-    def __init__(self):
+    def __init__(self, profile=None):
+        self.profile = profile
+        self.homing_rates = False
         self.fd = None
         self.panel_free = asyncio.Event()
         self.panel_free.set()
@@ -176,6 +180,21 @@ class Controller:
         finally:
             self.pending = None
 
+    async def require_idle(self):
+        previous = self.updated
+        self.send(bytes([0x87]))
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            if self.fd is None:
+                raise ConnectionError(self.problem)
+            if self.updated > previous:
+                if (self.report.get("state") != "Idle" or
+                        set(self.report.get("pins", "")) & set("DE") or
+                        set(self.accessories or "") & set("SC")):
+                    raise ValueError("machine.cfg changes require Idle with spindle off")
+                return
+        raise ConnectionError("No fresh status for machine.cfg")
+
     async def monitor(self, device):
         while True:
             try:
@@ -198,6 +217,15 @@ class Controller:
                 if self.fd is None:
                     raise ConnectionError(self.problem)
                 self.hardware = identify_board(identity)
+                if self.profile:
+                    try:
+                        self.homing_rates = await machine.synchronize(
+                            self.profile, self.command, self.require_idle)
+                    except (ValueError, OSError) as exc:
+                        self.disconnect(f"machine.cfg: {exc}. Check settings and restart powerspec.service")
+                        return  # Never loop over failed persistent writes.
+                    if self.fd is None:
+                        return
                 self.verified = True
                 self.problem = None
                 self.last_event = None
@@ -236,10 +264,11 @@ class Controller:
         if action == "status" and params:
             raise ValueError("Use powerspec status without a device. The service uses /etc/default/powerspec.")
         if action == "status" and not params:
-            return dict(self.report, controllerVersion="1.0.2", connected=self.verified, problem=self.problem,
+            return dict(self.report, controllerVersion="1.2", connected=self.verified, problem=self.problem,
                         startup=self.startup if not self.verified else [],
                         event=self.last_event, pending=self.pending is not None,
                         hardware=self.hardware, settings=self.settings,
+                        machine=self.profile or {}, axisHomingRates=self.verified and self.homing_rates,
                         accessories=self.accessories, motionFault=self.motion_fault())
         if not self.verified:
             raise ValueError(self.problem or "waiting for board identity")
@@ -301,8 +330,9 @@ class Controller:
 
 
 async def serve(device, path):
-    logging.info("PowerSpec controller 1.0.2 on %s", device)
-    controller = Controller()
+    logging.info("PowerSpec controller 1.2 on %s", device)
+    profile = machine.load(os.environ["POWERSPEC_CONFIG"]) if "POWERSPEC_CONFIG" in os.environ else None
+    controller = Controller(profile)
 
     async def handle(reader, writer):
         try:
@@ -338,14 +368,16 @@ async def client(path, args):
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    parser = argparse.ArgumentParser(usage="%(prog)s [--socket PATH] status|settings|jog AXIS MM FEED|home [AXIS]|hold|resume|cancel|reset|serve DEVICE")
+    parser = argparse.ArgumentParser(usage="%(prog)s [--socket PATH] check-config [FILE]|status|settings|jog AXIS MM FEED|home [AXIS]|hold|resume|cancel|reset|serve DEVICE")
     parser.add_argument("--socket", default=SOCKET)
     parser.add_argument("args", nargs="+")
     options = parser.parse_args()
     try:
-        if options.args[0] == "serve" and len(options.args) == 2:
+        if options.args[0] == "check-config" and len(options.args) <= 2:
+            print(json.dumps(machine.load(options.args[1] if len(options.args) == 2 else machine.DEFAULT), indent=2))
+        elif options.args[0] == "serve" and len(options.args) == 2:
             asyncio.run(serve(options.args[1], options.socket))
         else:
             sys.exit(asyncio.run(client(options.socket, options.args)))
-    except OSError as error:
+    except (OSError, ValueError, configparser.Error) as error:
         sys.exit(str(error))

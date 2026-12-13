@@ -12,5 +12,7 @@ int main()
     if (Camera::solve({pixels[0],pixels[2],pixels[1],pixels[3]}, map)) return 3;
     if (Camera::solve({pixels[0],pixels[0],pixels[2],pixels[3]}, map)) return 4;
     if (Camera::solve({{0,0},{100,0},{200,0},{0,100}}, map)) return 5;
+    if (!Camera::solve(pixels, map, QSizeF(160,120)) ||
+        QLineF(map.map(pixels[2]), QPointF(160,120)).length() > 1e-6) return 6;
     return 0;
 }

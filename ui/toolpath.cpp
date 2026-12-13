@@ -184,7 +184,7 @@ QPainterPath Toolpath::placedTravel(QPointF shift) const
 
 #include <QTemporaryFile>
 
-QString Toolpath::exportCopy(const QString &path, QPointF shift) const
+QString Toolpath::exportCopy(const QString &path, QPointF shift, QRectF bed) const
 {
     if (!error.isEmpty() || !moves || endsEnabled) return "Check program and final stop";
     QTemporaryFile temp;
@@ -260,7 +260,6 @@ QString Toolpath::exportCopy(const QString &path, QPointF shift) const
         !matches(check.powered,powered.translated(shift)) ||
         !matches(check.travel,placedTravel(shift))) return "Copy differs from preview";
     const auto bounds = check.bounds();
-    const QRectF bed(0,0,200,148);
     if (!bed.contains(bounds.topLeft()) || !bed.contains(bounds.bottomRight())) return "Outside bed";
     if (!temp.copy(path)) return "Choose a new writable filename";
     return {};

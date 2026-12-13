@@ -4,7 +4,14 @@
 #include <QPainter>
 #include <QtConcurrentRun>
 
-static const QRectF bed(0, 0, 200, 148);
+void Preview::setBedSize(QSizeF size)
+{
+    if (size.isEmpty() || size == bed.size()) return;
+    bed.setSize(size);
+    capture.setBedSize(size);
+    if (job.moves) resetPlacement();
+    else { emit changed(); update(); }
+}
 
 Preview::Preview()
 {
@@ -122,9 +129,9 @@ void Preview::paint(QPainter *p)
     p->fillRect(bed, QColor("#172836"));
     p->setPen(QPen(QColor("#284051"), 0));
     for (int x = 10; x < bed.width(); x += 10)
-        p->drawLine(x, 0, x, 148);
+        p->drawLine(QPointF(x, 0), QPointF(x, bed.height()));
     for (int y = 10; y < bed.height(); y += 10)
-        p->drawLine(0, y, 200, y);
+        p->drawLine(QPointF(0, y), QPointF(bed.width(), y));
     if (overlay && capture.calibrated()) {
         p->save();
         p->setClipRect(bed);
@@ -171,6 +178,6 @@ QString Preview::exportCopy()
         QFileInfo(name).completeBaseName()+"-placed.nc", "G-code (*.nc *.gcode)",
         nullptr, QFileDialog::DontConfirmOverwrite);
     if (path.isEmpty()) return {};
-    const auto reason = job.exportCopy(path, shift);
+    const auto reason = job.exportCopy(path, shift, bed);
     return reason.isEmpty() ? "Saved " + QFileInfo(path).fileName() : reason;
 }

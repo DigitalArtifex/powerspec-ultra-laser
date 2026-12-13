@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 ColumnLayout {
     id: panel
+    property real travelZ: 150
     property real machineZ
     readonly property real objectHeight: heightField.acceptableInput ? Number(heightField.text) : -1
     property bool editing: false
@@ -86,13 +87,13 @@ ColumnLayout {
             Field {
                 id: heightField
                 text: "0"
-                validator: DoubleValidator { bottom: 0; top: 150; locale: "C"; notation: DoubleValidator.StandardNotation }
+                validator: DoubleValidator { bottom: 0; top: panel.travelZ; locale: "C"; notation: DoubleValidator.StandardNotation }
             }
             LabelText { text: "Focus offset · mm" }
             Field {
                 id: offsetField
                 text: "0"
-                validator: DoubleValidator { bottom: -150; top: 150; locale: "C"; notation: DoubleValidator.StandardNotation }
+                validator: DoubleValidator { bottom: -panel.travelZ; top: panel.travelZ; locale: "C"; notation: DoubleValidator.StandardNotation }
             }
         }
         ColumnLayout {

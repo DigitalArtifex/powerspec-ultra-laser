@@ -20,6 +20,7 @@ int main()
     if (!src.exportCopy(out,{-5,3}).isEmpty() || readProgram(out).bounds(false)!=QRectF(5,23,40,60) ||
         !readProgram(out).source.contains("(X15) ; Y19") || src.exportCopy(out,{1,1}).isEmpty() ||
         src.exportCopy(out+"bad",{170,0}).isEmpty() ||
+        src.exportCopy(out+"small",{1,1}, QRectF(0,0,40,40)) != "Outside bed" ||
         parse("G21G91\nG0X2Y5\nG1X10").exportCopy(out+"rel",{1,1}).isEmpty()) qFatal("Export validation failed");
     const auto travel = parse("G0 X30 Y40\nG1 X50").placedTravel({-10,-20});
     if (travel.boundingRect() != QRectF(0,0,20,20)) qFatal("Incorrect rapid origin");

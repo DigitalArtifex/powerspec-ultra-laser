@@ -17,6 +17,7 @@ class Machine : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QVariantMap status READ status NOTIFY changed)
+    Q_PROPERTY(QVariantMap profile MEMBER profile NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
 public:
     QVariantMap status() const { return report; }
@@ -27,6 +28,7 @@ public:
         connect(&link, &Link::switched, this, [this] {
             ++session;
             ++generation;
+            profile.clear();
             report.clear();
             waiting = polling = false;
             emit changed();
@@ -62,7 +64,7 @@ private:
     Link &endpoint;
     int session = 0;
     QTimer poll;
-    QVariantMap report;
+    QVariantMap report, profile;
     bool polling = false;
     bool waiting = false;
     int generation = 0;
@@ -91,8 +93,10 @@ private:
             const QString failure = result.value("error").toString("Invalid service response");
             if (action == "status") {
                 polling = false;
-                if (sequence == generation)
+                if (sequence == generation) {
                     report = ok ? result.toVariantMap() : QVariantMap{{"problem", failure}};
+                    if (ok) profile = report.value("machine").toMap();
+                }
             } else {
                 if (motion)
                     waiting = false;

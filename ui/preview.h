@@ -7,6 +7,7 @@
 class Preview : public QQuickPaintedItem
 {
     Q_OBJECT
+    Q_PROPERTY(QSizeF bedSize READ bedSize WRITE setBedSize NOTIFY changed)
     Q_PROPERTY(Camera *camera READ camera CONSTANT)
     Q_PROPERTY(QPointF offset READ offset NOTIFY changed)
     Q_PROPERTY(bool overlay MEMBER overlay NOTIFY redraw)
@@ -18,6 +19,8 @@ class Preview : public QQuickPaintedItem
     Q_PROPERTY(bool fitJob MEMBER fitJob NOTIFY redraw)
 public:
     Preview();
+    QSizeF bedSize() const { return bed.size(); }
+    void setBedSize(QSizeF size);
     Camera *camera() { return &capture; }
     QPointF offset() const { return shift; }
     Q_INVOKABLE void tap(QPointF point);
@@ -34,6 +37,7 @@ signals:
     void changed();
     void redraw();
 private:
+    QRectF bed{0, 0, 200, 148};
     Camera capture;
     QPointF shift;
     bool overlay = true;

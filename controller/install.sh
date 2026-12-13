@@ -24,6 +24,21 @@ if [[ ! $device =~ ^/dev/(ttyACM[0-9]+|serial/by-id/[a-zA-Z0-9_.:+-]+)$ || ! -c 
     exit 1
 fi
 getent group dialout >/dev/null
+owner=${SUDO_USER:?Run this installer with sudo as the machine user}
+home=$(getent passwd "$owner" | cut -d: -f6)
+[[ $home =~ ^/[a-zA-Z0-9_./-]+$ ]] || exit 1
+cfg="$home/powerspec_data/config/machine.cfg"
+# Create and validate as the user. Never overwrite an edited profile.
+sudo -u "$owner" mkdir -p "$(dirname "$cfg")"
+if ! sudo -u "$owner" test -e "$cfg"; then
+    sudo -u "$owner" bash -c 'set -C; cat > "$1"' _ "$cfg" < machine.cfg
+fi
+sudo -u "$owner" python3 powerspec.py check-config "$cfg" >/dev/null
+echo "Machine profile: $cfg"
+install -d /etc/systemd/system/powerspec.service.d
+printf '[Service]\nLoadCredential=machine.cfg:%s\nEnvironment=POWERSPEC_CONFIG=%%d/machine.cfg\n' "$cfg" \
+    > /etc/systemd/system/powerspec.service.d/machine.conf
+install -Dm644 powerspec_machine.py /usr/local/bin/powerspec_machine.py
 install -Dm755 powerspec.py /usr/local/bin/powerspec
 install -Dm644 powerspec.service /etc/systemd/system/powerspec.service
 install -d /etc/default
@@ -31,7 +46,7 @@ printf 'DEVICE=%s\n' "$device" > /etc/default/powerspec.tmp
 mv /etc/default/powerspec.tmp /etc/default/powerspec
 systemctl daemon-reload
 systemctl enable powerspec.service
-echo "Installed PowerSpec USB controller 1.0.2 for $device"
+echo "Installed PowerSpec USB controller 1.2 for $device"
 systemctl restart powerspec.service
 systemctl is-active powerspec.service
 echo "Checking board identity and first status report on $device"

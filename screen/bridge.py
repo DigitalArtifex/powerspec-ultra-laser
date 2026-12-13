@@ -116,13 +116,21 @@ class Rejected(Exception):
     pass
 
 
-def exchange(payload):
+PRESSURE_MIN = 100
+
+
+def request(args):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(3)
         conn.connect('/run/powerspec/control.sock')
-        conn.sendall(json.dumps(['panel', payload]).encode()+b'\n')
+        conn.sendall(json.dumps(args).encode()+b'\n')
         with conn.makefile('rb') as stream:
             result = json.loads(stream.readline(4096))
+    return result
+
+
+def exchange(payload):
+    result = request(['panel', payload])
     if not result.get('ok'):
         if result.get('error') == 'panel busy':
             return None
@@ -208,7 +216,7 @@ def read_touch():
     if reply is None:
         return False
     x,y,z = reply
-    return (x,y) if z>=100 else None
+    return (x,y) if z>=PRESSURE_MIN else None
 
 
 def stable_point(samples):
@@ -236,7 +244,7 @@ def capture_point(feedback):
         if reply is None:
             continue
         x, y, z = reply
-        if z < 100:
+        if z < PRESSURE_MIN:
             released += 1
             if released < 2:
                 continue
@@ -354,6 +362,8 @@ def load_or_calibrate(config, old, palette):
 
 
 def main():
+    global PRESSURE_MIN
+    PRESSURE_MIN = request(['status']).get('machine', {}).get('touchPressureMin', 100)
     old = {}
     palette = Image.new('P',(1,1))
     palette.putpalette(PALETTE)

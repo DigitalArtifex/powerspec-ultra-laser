@@ -16,6 +16,7 @@ ApplicationWindow {
     readonly property bool compact: width < 680 || height < 430
     readonly property int gap: compact ? 5 : 10
     readonly property color mint: "#65e1ca"
+    readonly property var travel: machine.profile.travel || [200, 148, 150]
     readonly property var dataNow: machine.status
     readonly property bool online: !!dataNow.connected
     readonly property string mode: online ? (dataNow.state || "Waiting") : "Offline"
@@ -103,6 +104,7 @@ ApplicationWindow {
             confirmed: focusPage.verified
         }
         Focus {
+            travelZ: root.travel[2]
             id: focusPage
             visible: false
             Layout.fillWidth: true
@@ -114,6 +116,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: gap
             ToolpathView {
+                bedSize: Qt.size(root.travel[0], root.travel[1])
                 id: pathView
                 Layout.fillHeight: true
                 Layout.fillWidth: true
@@ -160,7 +163,7 @@ ApplicationWindow {
                 }
                 Caption {
                     Layout.fillWidth: true
-                    text: pathView.name || "200 × 148 mm"
+                    text: pathView.name || root.travel[0] + " × " + root.travel[1] + " mm"
                     color: "white"
                     elide: Text.ElideMiddle
                 }
@@ -318,7 +321,7 @@ ApplicationWindow {
                 color: "#ffc582"
                 elide: Text.ElideRight
             }
-            Caption { text: "v1.1" }
+            Caption { text: "v1.2" }
         }
     }
 

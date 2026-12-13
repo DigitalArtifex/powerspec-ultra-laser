@@ -171,7 +171,8 @@ void Camera::accept(QImage image, const QString &source)
 QString Camera::key() const
 {
     return QString("camera/%1/%2x%3/%4").arg(sourceId).arg(frame.width()).arg(frame.height())
-        .arg(heightMm, 0, 'f', 3);
+        .arg(heightMm, 0, 'f', 3) + (bedSize == QSizeF(200,148) ? QString() :
+            QString("/%1x%2").arg(bedSize.width()).arg(bedSize.height()));
 }
 
 void Camera::restore()
@@ -181,7 +182,7 @@ void Camera::restore()
     error.clear();
     if (available() && heightMm >= 0) {
         const auto saved = QSettings("PowerSpec", "Laser").value(key()).value<QPolygonF>();
-        aligned = solve(saved, mapping);
+        aligned = solve(saved, mapping, bedSize);
     }
     emit changed();
 }
@@ -194,7 +195,7 @@ void Camera::restart()
     emit changed();
 }
 
-bool Camera::solve(const QPolygonF &corners, QTransform &result)
+bool Camera::solve(const QPolygonF &corners, QTransform &result, QSizeF size)
 {
     if (corners.size() != 4) return false;
     double previous = 0;
@@ -206,7 +207,7 @@ bool Camera::solve(const QPolygonF &corners, QTransform &result)
             return false;
         previous = cross;
     }
-    const QPolygonF bed{{0,0},{200,0},{200,148},{0,148}};
+    const QPolygonF bed{{0,0},{size.width(),0},{size.width(),size.height()},{0,size.height()}};
     return QTransform::quadToQuad(corners, bed, result) && result.isInvertible();
 }
 
@@ -216,7 +217,7 @@ void Camera::mark(QPointF pixel)
     error.clear();
     points << pixel;
     if (points.size() == 4) {
-        if (solve(points, mapping)) {
+        if (solve(points, mapping, bedSize)) {
             aligned = true;
             QSettings settings("PowerSpec", "Laser");
             settings.setValue(key(), QVariant::fromValue(points));
@@ -239,6 +240,8 @@ QString Camera::message() const
     if (!available()) return "No image";
     if (heightMm < 0) return "Check object height in Focus";
     if (aligned) return QString("Aligned · %1 mm").arg(heightMm);
-    static const QStringList labels{"X0 Y0", "X200 Y0", "X200 Y148", "X0 Y148"};
+    const QStringList labels{"X0 Y0", QString("X%1 Y0").arg(bedSize.width()),
+        QString("X%1 Y%2").arg(bedSize.width()).arg(bedSize.height()),
+        QString("X0 Y%1").arg(bedSize.height())};
     return "Tap " + labels.at(points.size());
 }

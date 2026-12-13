@@ -33,11 +33,13 @@ public:
     const QImage &image() const { return frame; }
     const QPolygonF &markers() const { return points; }
     const QTransform &transform() const { return mapping; }
-    static bool solve(const QPolygonF &corners, QTransform &result);
+    static bool solve(const QPolygonF &corners, QTransform &result, QSizeF size = QSizeF(200,148));
+    void setBedSize(QSizeF size) { bedSize = size; restore(); }
 signals:
     void changed();
     void planeChanged();
 private:
+    QSizeF bedSize{200,148};
     void start(QString source, bool continuous);
     void readFrames();
     QByteArray buffer;
