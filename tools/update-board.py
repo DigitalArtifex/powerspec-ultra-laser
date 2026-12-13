@@ -77,7 +77,15 @@ def wait_for(fn, message, seconds=20):
 def serial(device, klipper=False):
     with open(device, 'r+b', buffering=0) as stream:
         fd = stream.fileno()
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deadline = time.monotonic() + 4
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f'Serial lock busy on {device}. Check sudo fuser -v {device}') from None
+                time.sleep(.1)
         tty.setraw(fd)
         attrs = termios.tcgetattr(fd)
         attrs[4] = attrs[5] = termios.B1200 if klipper else termios.B115200
@@ -218,35 +226,46 @@ def main():
             previous = (USB / path / 'serial').read_text().strip()
             branded_device(previous)
         service = 'klipper.service' if args.from_klipper else 'powerspec.service'
-        active = subprocess.run(['systemctl', 'is-active', '--quiet', service]).returncode == 0
-        if active:
-            run(*ADMIN, 'systemctl', 'stop', service)
-        entered = bool(args.dfu)
+        # A restarting Cage session can activate powerspec.service via Wants=.
+        # Stop both in one transaction so systemd orders the shutdown.
+        listing = run('systemctl', 'list-units', '--no-legend', '--plain', '--no-pager',
+                      '--state=active,activating,reloading', service, 'powerspec-screen@*.service',
+                      capture=True)
+        names = [line.split()[0] for line in listing.splitlines() if line.strip()]
+        screens = [n for n in names if n.startswith('powerspec-screen@') and n.endswith('.service')]
+        units = ([service] if service in names else []) + screens
+        entered = False
         converted = False
         try:
+            if units:
+                print('Pausing', *units, flush=True)
+                run(*ADMIN, 'systemctl', 'stop', *units)
+            entered = bool(args.dfu)
             variant = args.variant
-            if not args.dfu and not args.from_klipper:
-                with serial(device) as fd:
+            normal = not args.dfu and not args.from_klipper
+            # Keep the same open file description and flock through make.
+            with (serial(device) if normal else contextlib.nullcontext()) as fd:
+                if normal:
                     idle(fd)
                     current = identify(fd)
-                variant = variant or current
-            variant = variant or 'standard'
-            print('Building', NAMES[variant], flush=True)
-            image = build(folder, variant)
-            if not args.dfu:
-                require(port(device) == path and usb_id(USB / path) == expected, 'USB device changed')
-                with serial(device, args.from_klipper) as fd:
-                    if args.from_klipper:
+                    variant = variant or current
+                variant = variant or 'standard'
+                print('Building', NAMES[variant], flush=True)
+                image = build(folder, variant)
+                if not args.dfu:
+                    require(port(device) == path and usb_id(USB / path) == expected, 'USB device changed')
+                if normal:
+                    require(identify(fd) == current, 'Board changed')
+                    idle(fd)
+                    require(os.write(fd, b'$DFU\n') == 5, 'Incomplete DFU request')
+                    entered = True
+                elif args.from_klipper:
+                    with serial(device, True) as klipper_fd:
                         dtr = struct.pack('I', termios.TIOCM_DTR)
-                        fcntl.ioctl(fd, termios.TIOCMBIS, dtr)
+                        fcntl.ioctl(klipper_fd, termios.TIOCMBIS, dtr)
                         time.sleep(.1)
                         entered = True
-                        fcntl.ioctl(fd, termios.TIOCMBIC, dtr)
-                    else:
-                        require(identify(fd) == current, 'Board changed')
-                        idle(fd)
-                        entered = True
-                        os.write(fd, b'$DFU\n')
+                        fcntl.ioctl(klipper_fd, termios.TIOCMBIC, dtr)
             print('Waiting for DFU on USB', path, flush=True)
             wait_for(lambda: usb_id(USB / path) == DFU, 'DFU timeout. Nothing flashed.')
             time.sleep(.6)
@@ -282,10 +301,14 @@ def main():
             if args.from_klipper:
                 print('Klipper left stopped. Install the laser service: sudo ./controller/install.sh', new)
         finally:
-            if active and not entered and not converted:
-                run(*ADMIN, 'systemctl', 'start', service)
-            elif active:
-                print(service, 'left stopped.')
+            if entered:
+                if units:
+                    print('Left stopped pending recovery:', *units)
+            else:
+                restore = screens if converted else units
+                if restore:
+                    print('Restoring', *restore, flush=True)
+                    run(*ADMIN, 'systemctl', 'start', *restore)
 
 
 if __name__ == '__main__':
