@@ -4,6 +4,7 @@ set -eu
 umask 077
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 if [[ ${1:-} != --session ]]; then
+    /usr/bin/python3 "$(dirname -- "$0")/bridge.py" --probe
     unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET
     export WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman
     export QT_QPA_PLATFORM=wayland QT_QUICK_BACKEND=software QT_SCALE_FACTOR=1
@@ -46,4 +47,5 @@ case "$child" in
     *) name=PowerSpec ;;
 esac
 echo "$name exited (status $status)" >&2
+if [[ $child == "$bridge" && $status == 78 ]]; then exit 78; fi
 exit 1

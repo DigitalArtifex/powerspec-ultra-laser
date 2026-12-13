@@ -2,7 +2,7 @@ import asyncio
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import bridge
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "controller"))
@@ -10,6 +10,25 @@ from powerspec import Controller
 
 
 class Panel(unittest.IsolatedAsyncioTestCase):
+    def test_probe(self):
+        with patch.object(bridge, 'exchange', side_effect=bridge.Rejected('error:3')):
+            with self.assertRaisesRegex(bridge.Rejected, 'Src/panel.c'):
+                bridge.probe()
+        with patch.object(bridge, 'exchange', side_effect=[None, [0,0,0]]) as call, patch.object(bridge.time, 'sleep'):
+            bridge.probe()
+            self.assertEqual(call.call_count, 2)
+
+    def test_fallback(self):
+        solid = '0000F'
+        bitmap = '1001' + '12'*32
+        with patch.object(bridge, 'single_tiles', False), patch.object(
+                bridge, 'exchange', side_effect=[bridge.Rejected(),True,True]) as tx:
+            self.assertTrue(bridge.send_tiles(solid + bitmap))
+            self.assertEqual([c.args[0] for c in tx.call_args_list], [solid+bitmap, solid, bitmap])
+        with patch.object(bridge, 'exchange', side_effect=bridge.Rejected()):
+            with self.assertRaises(bridge.Rejected):
+                bridge.send_tiles(bitmap)
+
     def test_frame(self):
         image = bridge.Image.new("P", (480,320), 7)
         old = {}

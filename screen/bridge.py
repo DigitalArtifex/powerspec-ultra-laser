@@ -1,6 +1,7 @@
 """Relay Cage pixels and pointer events through a private wayvnc socket."""
 
 import os
+import sys
 import socket
 import struct
 
@@ -110,6 +111,10 @@ def project(matrix, point):
 
 
 
+class Rejected(Exception):
+    pass
+
+
 def exchange(payload):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(3)
@@ -120,8 +125,54 @@ def exchange(payload):
     if not result.get('ok'):
         if result.get('error') == 'panel busy':
             return None
+        if result.get('error') == 'error:3':
+            raise Rejected('GRBL rejected $LCD=' + ('T' if payload == 'T' else
+                           f'<{len(payload)} characters, tile {payload[1:4]}>'))
+        if result.get('error') == 'invalid command or arguments':
+            raise Rejected('Installed controller lacks panel support. Reinstall the Pi controller service.')
         raise ConnectionError(result.get('error'))
     return result['panel']
+
+
+def probe():
+    # Read-only capability check. Avoid restarting the compositor during USB startup.
+    last = None
+    while True:
+        try:
+            if exchange('T') is not None:
+                print('PowerSpec panel ready: $LCD=T returned touch data', flush=True)
+                return
+            reason = 'panel busy'
+        except Rejected as exc:
+            raise Rejected(f'{exc}. Check the running firmware for Src/panel.c support.') from exc
+        except (OSError, ValueError) as exc:
+            reason = str(exc)
+        if reason != last:
+            print('Waiting for powerspec.service:', reason, file=sys.stderr)
+            last = reason
+        time.sleep(1)
+
+
+single_tiles = False
+
+
+def send_tiles(payload):
+    global single_tiles
+    if not single_tiles:
+        try:
+            return exchange(payload)
+        except Rejected:
+            if len(payload) == (5 if payload[0] == '0' else 68):
+                raise
+            print('Panel rejected batch. Retrying individual tiles.', file=sys.stderr)
+            single_tiles = True
+    offset = 0
+    while offset < len(payload):
+        end = offset + (5 if payload[offset] == '0' else 68)
+        if exchange(payload[offset:end]) is None:
+            return None
+        offset = end
+    return True
 
 
 def packets(image, old):
@@ -144,7 +195,7 @@ def packets(image, old):
 
 def draw(image, old, palette):
     for packet, updates in packets(image.quantize(palette=palette,dither=Image.Dither.NONE),old):
-        if exchange(packet) is None:
+        if send_tiles(packet) is None:
             time.sleep(.02)
             return False
         old.update(updates)
@@ -217,7 +268,7 @@ def main():
             until = time.monotonic()+.025
             while queue and time.monotonic()<until:
                 payload, updates = queue[-1]
-                if exchange(payload) is None:
+                if send_tiles(payload) is None:
                     break
                 old.update(updates)
                 queue.pop()
@@ -236,4 +287,11 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        if sys.argv[1:] == ['--probe']:
+            probe()
+        else:
+            main()
+    except Rejected as error:
+        print('PowerSpec display unavailable:', error, file=sys.stderr)
+        sys.exit(78)

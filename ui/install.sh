@@ -22,6 +22,14 @@ if [[ ${1:-} == --screen ]]; then
     sudo apt-get install -y cage wayvnc wlr-randr qt6-wayland python3-pil
     sudo systemctl daemon-reload
     unit="powerspec-screen@$(id -un).service"
+    # Only migrate the PowerSpec KlipperScreen override for this account.
+    old=KlipperScreen.service
+    old_user=$(systemctl show "$old" -p User --value 2>/dev/null || true)
+    old_exec=$(systemctl show "$old" -p ExecStart --value 2>/dev/null || true)
+    if [[ $old_user == "$(id -un)" && $old_exec == */tools/powerspec-screen.sh* ]]; then
+        echo "Retiring the previous PowerSpec screen ($old)"
+        sudo systemctl disable --now "$old"
+    fi
     sudo systemctl enable "$unit"
     sudo systemctl restart "$unit"
     echo "Touchscreen startup enabled. Check logs with journalctl -u $unit -b"
