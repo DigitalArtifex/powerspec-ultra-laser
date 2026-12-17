@@ -132,11 +132,13 @@ int main(int argc, char **argv)
     QCommandLineParser parser;
     parser.addHelpOption();
     parser.addOption({"local","Lock this session to the local controller"});
+    parser.addOption({"kiosk","Run without desktop window decorations"});
     parser.addOption({"ssh","Remote Pi user@host","target"});
     parser.addOption({"port","SSH port","port","22"});
     parser.addPositionalArgument("job","Optional G-code file","[job]");
     parser.process(app);
-    Link link(parser.isSet("local"), !parser.isSet("ssh"));
+    const bool kiosk = parser.isSet("kiosk");
+    Link link(parser.isSet("local") || kiosk, !parser.isSet("ssh") && !kiosk);
     if (parser.isSet("ssh") && (parser.value("ssh").isEmpty() ||
         !link.select(parser.value("ssh"),parser.value("port").toInt()))) {
         qWarning("Invalid SSH destination or incompatible --local");
@@ -147,6 +149,7 @@ int main(int argc, char **argv)
     Heads heads(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/heads.sqlite");
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("endpoint", &link);
+    engine.rootContext()->setContextProperty("kioskMode", kiosk);
     engine.rootContext()->setContextProperty("heads", &heads);
     engine.rootContext()->setContextProperty("machine", &machine);
     engine.rootContext()->setContextProperty("initialFile", parser.positionalArguments().value(0));

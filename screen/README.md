@@ -1,4 +1,11 @@
-# PowerSpec Laser UI v1.1
+# PowerSpec Laser UI v1.3
+
+## UI navigation and window mode
+
+The Pi session launches the application with `--local --kiosk`. Kiosk mode
+uses a frameless window and a persistent left navigation rail with Control,
+Job, Focus and Checks pages. Hold, Resume, Cancel and Reset remain available
+across pages. Desktop launches retain normal window decorations.
 
 ## Pi display
 

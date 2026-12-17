@@ -7,7 +7,8 @@ import QtQuick.Layouts
 ApplicationWindow {
     id: root
     visible: true
-    title: "PowerSpec Laser"
+    title: kioskMode ? "" : "PowerSpec Laser"
+    flags: kioskMode ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
     width: Math.min(860, Screen.width)
     height: Math.min(520, Screen.height)
     minimumWidth: 480
@@ -26,7 +27,7 @@ ApplicationWindow {
     property real stepSize: 1
     property int speed: 60
     property bool cameraPanel: false
-    property bool previewing: initialFile.length > 0
+    property int page: initialFile.length > 0 ? 1 : 0
     property string fault: ""
 
     Connections {
@@ -41,41 +42,70 @@ ApplicationWindow {
         verticalAlignment: Text.AlignVCenter
     }
 
-    ColumnLayout {
+    RowLayout {
         anchors.fill: parent
-        anchors.margins: compact ? 8 : 20
+        anchors.margins: compact ? 6 : 14
         spacing: gap
-        RowLayout {
-            Layout.fillWidth: true
+        ColumnLayout {
+            Layout.preferredWidth: compact ? 72 : 94
+            Layout.maximumWidth: compact ? 72 : 94
+            Layout.fillHeight: true
+            spacing: gap
             Caption {
-                text: compact ? "PowerSpec" : "PowerSpec Laser"
-                font.bold: true
-                font.pixelSize: compact ? 17 : 23
+                Layout.fillWidth: true
+                text: compact ? "PS" : "PowerSpec"
                 color: "white"
+                font.bold: true
+                font.pixelSize: compact ? 17 : 19
+                horizontalAlignment: Text.AlignHCenter
             }
             PadButton {
-                Layout.preferredWidth: compact ? 82 : 118
-                Layout.maximumWidth: compact ? 82 : 118
-                Layout.maximumHeight: compact ? 32 : 40
-                text: checks.visible || focusPage.visible ? "Preview" : previewing ? "Machine" : "Preview"
-                ink: mint
-                onClicked: { previewing = checks.visible || focusPage.visible || !previewing; checks.visible = false; focusPage.visible = false }
+                Layout.fillHeight: false
+                Layout.preferredHeight: compact ? 40 : 48
+                text: "Control"
+                fill: root.page === 0 ? "#214a4d" : "#253345"
+                ink: root.page === 0 ? mint : "white"
+                onClicked: root.page = 0
             }
             PadButton {
-                Layout.maximumWidth: compact ? 80 : 110
-                Layout.maximumHeight: compact ? 32 : 40
-                text: focusPage.visible ? "Machine" : "Focus"
-                ink: mint
-                onClicked: { checks.visible = false; previewing = false; focusPage.visible = !focusPage.visible }
+                Layout.fillHeight: false
+                Layout.preferredHeight: compact ? 40 : 48
+                text: "Job"
+                fill: root.page === 1 ? "#214a4d" : "#253345"
+                ink: root.page === 1 ? mint : "white"
+                onClicked: root.page = 1
             }
             PadButton {
-                Layout.maximumWidth: compact ? 70 : 110
-                Layout.maximumHeight: compact ? 32 : 40
-                text: checks.visible ? "Back" : "Checks"
-                ink: "#ffc582"
-                onClicked: { focusPage.visible = false; checks.visible = !checks.visible }
+                Layout.fillHeight: false
+                Layout.preferredHeight: compact ? 40 : 48
+                text: "Focus"
+                fill: root.page === 2 ? "#214a4d" : "#253345"
+                ink: root.page === 2 ? mint : "white"
+                onClicked: root.page = 2
             }
-            Item { Layout.fillWidth: true }
+            PadButton {
+                Layout.fillHeight: false
+                Layout.preferredHeight: compact ? 40 : 48
+                text: "Checks"
+                fill: root.page === 3 ? "#214a4d" : "#253345"
+                ink: root.page === 3 ? mint : "white"
+                onClicked: root.page = 3
+            }
+            Item { Layout.fillHeight: true }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: gap
+            RowLayout {
+                Layout.fillWidth: true
+                Caption {
+                    text: ["Control", "Job", "Focus", "Checks"][root.page]
+                    font.bold: true
+                    font.pixelSize: compact ? 17 : 23
+                    color: "white"
+                }
+                Item { Layout.fillWidth: true }
             Caption { visible: !compact; text: dataNow.feed === undefined ? "" : dataNow.feed + " mm/min" }
             Rectangle {
                 width: 9
@@ -95,7 +125,7 @@ ApplicationWindow {
         }
         Checks {
             id: checks
-            visible: false
+            visible: root.page === 3
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: 300
@@ -106,13 +136,13 @@ ApplicationWindow {
         Focus {
             travelZ: root.travel[2]
             id: focusPage
-            visible: false
+            visible: root.page === 2
             Layout.fillWidth: true
             Layout.fillHeight: true
             machineZ: online && dataNow.MPos ? dataNow.MPos[2] : NaN
         }
         RowLayout {
-            visible: !checks.visible && !focusPage.visible && previewing
+            visible: root.page === 1
             Layout.fillHeight: true
             spacing: gap
             ToolpathView {
@@ -204,7 +234,7 @@ ApplicationWindow {
             }
         }
         RowLayout {
-            visible: !checks.visible && !focusPage.visible && !previewing
+            visible: root.page === 0
             spacing: gap
             Layout.fillHeight: true
             ColumnLayout {
@@ -272,7 +302,7 @@ ApplicationWindow {
             }
         }
         RowLayout {
-            visible: !checks.visible && !focusPage.visible && !previewing
+            visible: root.page === 0
             Layout.preferredHeight: compact ? 38 : 48
             Layout.fillWidth: true
             spacing: gap
@@ -301,7 +331,7 @@ ApplicationWindow {
         }
         RowLayout {
             Layout.preferredHeight: compact ? 40 : 54
-            Layout.maximumHeight: (previewing || checks.visible || focusPage.visible) ? (compact ? 40 : 54) : (compact ? 60 : 94)
+            Layout.maximumHeight: root.page === 0 ? (compact ? 60 : 94) : (compact ? 40 : 54)
             spacing: gap
             PadButton { text: "Hold"; enabled: online; onClicked: machine.send(["hold"]) }
             PadButton { text: "Resume"; enabled: !dataNow.motionFault && mode === "Hold:0"; onClicked: machine.send(["resume"]) }
@@ -321,7 +351,8 @@ ApplicationWindow {
                 color: "#ffc582"
                 elide: Text.ElideRight
             }
-            Caption { text: "v1.2" }
+            Caption { text: "v1.3" }
+        }
         }
     }
 

@@ -14,7 +14,7 @@ fi
 wlr-randr --output HEADLESS-1 --custom-mode 480x320 --scale 1
 session=$(mktemp -d "$XDG_RUNTIME_DIR/powerspec-wayland.XXXXXX")
 export POWERSPEC_RFB="$session/vnc"
-client=(/usr/local/bin/powerspec-ui --local)
+client=(/usr/local/bin/powerspec-ui --local --kiosk)
 pids=()
 cleanup() {
     if (( ${#pids[@]} )); then
